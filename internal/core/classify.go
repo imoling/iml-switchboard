@@ -93,7 +93,7 @@ func (r *Router) classify(ctx context.Context, prompt string) (label string, cos
 		if c.Skipped != "" || (overBudget && c.Lane == LaneAPI) {
 			continue
 		}
-		drv, ok := r.drivers[c.Lane]
+		drv, ok := r.Driver(c.Lane)
 		if !ok {
 			continue
 		}

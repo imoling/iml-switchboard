@@ -353,12 +353,7 @@ func (s *Server) maybeRefreshQuota(force bool) {
 	s.mu.Unlock()
 	go func() {
 		defer func() { s.mu.Lock(); s.refreshing = false; s.mu.Unlock() }()
-		drivers := map[core.LaneID]core.Driver{}
-		for _, lane := range []core.LaneID{core.LaneClaudeSub, core.LaneCodexSub, core.LaneAgySub} {
-			if d, ok := s.d.Router.Driver(lane); ok {
-				drivers[lane] = d
-			}
-		}
+		drivers := s.d.Router.DriverSnapshot(core.LaneClaudeSub, core.LaneCodexSub, core.LaneAgySub)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		q.Refresh(ctx, drivers, force)

@@ -81,7 +81,7 @@ func (r *Router) withMediaContext(ctx context.Context, t *Task, d *Decision) {
 		if c.Skipped != "" {
 			continue
 		}
-		drv, ok := r.drivers[c.Lane]
+		drv, ok := r.Driver(c.Lane)
 		if !ok {
 			continue
 		}

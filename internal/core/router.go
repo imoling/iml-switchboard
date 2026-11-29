@@ -24,6 +24,7 @@ type Router struct {
 	reg        *Registry
 	quota      *QuotaManager
 	sticky     *Sticky
+	driversMu  sync.RWMutex
 	drivers    map[LaneID]Driver
 	mu         sync.RWMutex
 	mode       Mode
@@ -51,10 +52,33 @@ func NewRouter(cfg *config.Store, l *Ledger, reg *Registry, q *QuotaManager) *Ro
 }
 
 // Register 挂一个渠道驱动。
-func (r *Router) Register(d Driver) { r.drivers[d.ID()] = d }
+func (r *Router) Register(d Driver) {
+	id := d.ID()
+	r.driversMu.Lock()
+	defer r.driversMu.Unlock()
+	r.drivers[id] = d
+}
 
 // Driver 取驱动。
-func (r *Router) Driver(id LaneID) (Driver, bool) { d, ok := r.drivers[id]; return d, ok }
+func (r *Router) Driver(id LaneID) (Driver, bool) {
+	r.driversMu.RLock()
+	defer r.driversMu.RUnlock()
+	d, ok := r.drivers[id]
+	return d, ok
+}
+
+// DriverSnapshot 返回指定渠道在同一时刻的驱动，供锁外遍历和调用。
+func (r *Router) DriverSnapshot(ids ...LaneID) map[LaneID]Driver {
+	out := make(map[LaneID]Driver, len(ids))
+	r.driversMu.RLock()
+	defer r.driversMu.RUnlock()
+	for _, id := range ids {
+		if d, ok := r.drivers[id]; ok {
+			out[id] = d
+		}
+	}
+	return out
+}
 
 // OnCall / OnNotice 设置回调（事件流、通知）。
 func (r *Router) OnCall(fn func(*Call)) { r.onCall = fn }
@@ -651,11 +675,11 @@ func (r *Router) subTarget(cfg *config.Config, lane string, tier Tier, subAllowe
 	tgt := Target{Lane: lid, Provider: providerOf(lid), Model: model, EstCostUSD: 0}
 	if !subAllowed {
 		tgt.Skipped = "带工具"
-	} else if _, ok := r.drivers[lid]; !ok {
+	} else if drv, ok := r.Driver(lid); !ok {
 		tgt.Skipped = "未接入"
 		tgt.NoService = true
 	} else {
-		h := r.drivers[lid].Health(context.Background())
+		h := drv.Health(context.Background())
 		r.quota.Observe(lid, h.Quota)
 		if h.Status == "missing" || h.Status == "error" || h.Status == "disabled" || h.SignedOut {
 			tgt.Skipped = h.Detail
@@ -770,7 +794,7 @@ func (r *Router) MaxContext() int {
 		}
 	}
 	for lane, sl := range cfg.Sub {
-		if _, ok := r.drivers[LaneID(lane)]; !ok || !sl.Enabled {
+		if _, ok := r.Driver(LaneID(lane)); !ok || !sl.Enabled {
 			continue
 		}
 		for _, m := range sl.Models {
@@ -1018,7 +1042,7 @@ func ProviderLabel(p string) string { return providerLabel(p) }
 
 func (r *Router) mediaProviderReady(cfg *config.Config, provider string) (bool, string) {
 	if provider == "codex" { // 订阅出图走本机 Codex：没装或没登录都画不了
-		d, ok := r.drivers[LaneCodexSub]
+		d, ok := r.Driver(LaneCodexSub)
 		if !ok {
 			return false, "没装 Codex"
 		}
@@ -1101,7 +1125,7 @@ func (r *Router) Execute(ctx context.Context, t *Task, d *Decision, emit func(Ev
 			c.Skipped = "按量付费已到本月上限"
 			continue
 		}
-		drv, ok := r.drivers[c.Lane]
+		drv, ok := r.Driver(c.Lane)
 		if !ok {
 			c.Skipped = "渠道未启用"
 			continue

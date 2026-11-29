@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -34,21 +35,51 @@ func NewJobStore(l *Ledger, onChange func(*Job)) *MemJobStore {
 	return s
 }
 
-// Put 写入。
+// cloneJob 保留内部重试上下文，同时隔离所有可变字段。
+func cloneJob(j *Job) *Job {
+	cp := *j
+	cp.RetryOptions = slices.Clone(j.RetryOptions)
+	if j.Task != nil {
+		t := *j.Task
+		t.Tools = slices.Clone(t.Tools)
+		t.ToolChoice = slices.Clone(t.ToolChoice)
+		t.RefImages = slices.Clone(t.RefImages)
+		t.Messages = slices.Clone(t.Messages)
+		for i := range t.Messages {
+			m := &t.Messages[i]
+			m.Images = slices.Clone(m.Images)
+			m.ToolCalls = slices.Clone(m.ToolCalls)
+		}
+		cp.Task = &t
+	}
+	return &cp
+}
+
+// saveLocked 发布独立的只读版本；账本写入与表内变更同序。
+func (s *MemJobStore) saveLocked(id string, j *Job) {
+	s.jobs[id] = cloneJob(j)
+	if s.ledger != nil {
+		_ = s.ledger.SaveJob(j)
+	}
+}
+
+func (s *MemJobStore) notify(j *Job) {
+	if s.onChange != nil {
+		s.onChange(cloneJob(j))
+	}
+}
+
+// Put 写入调用方提供的任务快照。
 func (s *MemJobStore) Put(j *Job) error {
+	j = cloneJob(j)
 	s.mu.Lock()
 	if j.CreatedAt.IsZero() {
 		j.CreatedAt = time.Now()
 	}
 	j.UpdatedAt = time.Now()
-	s.jobs[j.ID] = j
+	s.saveLocked(j.ID, j)
 	s.mu.Unlock()
-	if s.ledger != nil {
-		_ = s.ledger.SaveJob(j)
-	}
-	if s.onChange != nil {
-		s.onChange(j)
-	}
+	s.notify(j)
 	return nil
 }
 
@@ -57,7 +88,10 @@ func (s *MemJobStore) Get(id string) (*Job, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	j, ok := s.jobs[id]
-	return j, ok
+	if !ok {
+		return nil, false
+	}
+	return cloneJob(j), true
 }
 
 // List 按时间倒序列出；kind 为空列全部。
@@ -67,7 +101,7 @@ func (s *MemJobStore) List(kind Kind) []*Job {
 	out := []*Job{}
 	for _, j := range s.jobs {
 		if kind == "" || j.Kind == kind {
-			out = append(out, j)
+			out = append(out, cloneJob(j))
 		}
 	}
 	sort.Slice(out, func(i, k int) bool { return out[i].CreatedAt.After(out[k].CreatedAt) })
@@ -95,24 +129,21 @@ func (s *MemJobStore) Update(id string, fn func(*Job)) (*Job, error) {
 		s.mu.Unlock()
 		return nil, errors.New("任务不存在")
 	}
-	fn(j)
-	j.UpdatedAt = time.Now()
-	cp := *j
+	draft := cloneJob(j)
+	fn(draft)
+	draft.UpdatedAt = time.Now()
+	s.saveLocked(id, draft)
+	snapshot := s.jobs[id]
 	s.mu.Unlock()
-	if s.ledger != nil {
-		_ = s.ledger.SaveJob(&cp)
-	}
-	if s.onChange != nil {
-		s.onChange(&cp)
-	}
-	return &cp, nil
+	s.notify(snapshot)
+	return cloneJob(snapshot), nil
 }
 
 // Delete 删掉一条任务记录（只删记录，不删产物）。
 func (s *MemJobStore) Delete(id string) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.jobs, id)
-	s.mu.Unlock()
 	if s.ledger != nil {
 		_ = s.ledger.DeleteJob(id)
 	}

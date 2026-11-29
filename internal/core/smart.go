@@ -281,7 +281,7 @@ func (r *Router) modelJudge(t *Task, account, model string) SmartJudge {
 		if model == "" {
 			return nil, errors.New("还没选判官型号")
 		}
-		drv, ok := r.drivers[LaneAPI]
+		drv, ok := r.Driver(LaneAPI)
 		if !ok {
 			return nil, errors.New("按量付费渠道没启用")
 		}
