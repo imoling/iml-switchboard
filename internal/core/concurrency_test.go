@@ -63,6 +63,16 @@ func TestJobStoreSnapshots(t *testing.T) {
 	want := fixture()
 	want.CreatedAt = previous.CreatedAt
 	want.UpdatedAt = previous.UpdatedAt
+	// 在下一次 Update 替换表内版本之前，分别验证 Get 和 List 的调用方不能写回当前版本。
+	fromGet, _ := s.Get("job")
+	mutate(fromGet)
+	if current, _ := s.Get("job"); !reflect.DeepEqual(current, want) {
+		t.Fatal("mutating a Get snapshot changed the current job")
+	}
+	mutate(s.List("")[0])
+	if current, _ := s.Get("job"); !reflect.DeepEqual(current, want) {
+		t.Fatal("mutating a List snapshot changed the current job")
+	}
 	var draft *Job
 	updated, err := s.Update("job", func(j *Job) { draft = j; j.Status = "done"; j.Task.RefImages[0] = "new" })
 	if err != nil {
