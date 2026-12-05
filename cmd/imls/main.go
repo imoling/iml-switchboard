@@ -21,7 +21,7 @@ import (
 	"github.com/imoling/iml-switchboard/internal/surfaces/mcp"
 )
 
-var version = "0.9.0"
+var version = "0.10.0"
 
 func main() {
 	admin.Version = version
