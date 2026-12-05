@@ -20,6 +20,28 @@ var DesktopModels = []struct{ ID, Router, Label string }{
 	{"claude-haiku-5-5", "router-low", "低档"},
 }
 
+// HostTierNote 说明档位是应用通过哪个型号名点的。Claude Code 的主对话、子代理、起标题分别用
+// Opus、Sonnet、Haiku 三个位置的型号，用户在 /model 里选的只管主对话；不写清楚，记录里像是跳了档。
+// 不是经型号名点的档位（MCP 参数、重做）返回空。
+func HostTierNote(host, hostModel string) string {
+	if host == "claude_desktop" {
+		hostModel = DesktopRoute(hostModel) // 它菜单里是借来的名字，写实际选的那一项
+	}
+	m := strings.ToLower(hostModel)
+	if m == "" || !(strings.HasPrefix(m, "router-") || strings.HasPrefix(m, "claude") || m == "opus" || m == "sonnet" || m == "haiku" || m == "fable") {
+		return ""
+	}
+	if host == "claude_code" || host == "winwork" {
+		switch {
+		case strings.Contains(m, "haiku") || m == "router-low":
+			return "应用点名 " + hostModel + "（Claude Code 起标题、做摘要这类后台请求用它）"
+		case strings.Contains(m, "sonnet") || m == "router-mid":
+			return "应用点名 " + hostModel + "（Claude Code 的子代理多半用它）"
+		}
+	}
+	return "应用点名 " + hostModel
+}
+
 // GuessMediaKind 按型号名认出图、出视频型号：自定义服务只报名字，没有类别。认不出返回空串，当文本型号。
 func GuessMediaKind(id string) string {
 	m := strings.ToLower(id)

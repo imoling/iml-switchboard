@@ -34,7 +34,11 @@ func main() {
 	case "serve":
 		err = serve(len(os.Args) > 2 && os.Args[2] == "--background")
 	case "mcp":
-		err = mcp.Serve(context.Background(), app.BaseURL, version)
+		var baseURL string
+		baseURL, err = app.ConfiguredBaseURL()
+		if err == nil {
+			err = mcp.Serve(context.Background(), baseURL, version)
+		}
 	case "route":
 		err = route(os.Args[2:])
 	case "stats":
@@ -96,7 +100,7 @@ func serve(background bool) error {
 	defer a.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	fmt.Fprintf(os.Stderr, "Switchboard %s · %s · 数据目录 %s\n", version, app.BaseURL, config.DataDir())
+	fmt.Fprintf(os.Stderr, "Switchboard %s · %s · 数据目录 %s\n", version, a.BaseURL(), config.DataDir())
 	return a.Serve(ctx)
 }
 

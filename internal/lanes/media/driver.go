@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"github.com/imoling/iml-switchboard/internal/config"
 	"net/http"
 	"os"
@@ -28,6 +29,8 @@ type AccountLookup interface {
 type Options struct {
 	// Jobs 是任务存储，必填。
 	Jobs core.JobStore
+	// Ledger 为绕过调度器的手动重试建立独立账单。
+	Ledger *core.Ledger
 	// OutDir 是产物目录解析器；nil 时用 DefaultOutDir。
 	OutDir func(task *core.Task) (string, error)
 	// Accounts 是按量付费账号表，用来取密钥；可为 nil（只剩 Codex 免费档）。
@@ -457,8 +460,23 @@ func (d *MediaDriver) Retry(ctx context.Context, jobID string, model string) (*c
 		}
 	}
 	task := *job.Task
-	task.ID = ""
+	task.ID = core.NewID("call")
 	task.CreatedAt = d.opt.Now()
+	task.JudgeCostUSD = 0 // 重试不重新判档，也不重复计入上次的判档费用。
+	if job.Kind != core.KindVideo && job.Kind != core.KindAnimation {
+		return nil, &core.ErrProvider{Summary: "只有视频和动画任务可以重试"}
+	}
+	if d.opt.Ledger != nil {
+		call := &core.Call{ID: task.ID, TS: task.CreatedAt, Source: task.Source,
+			Host: task.Host, SessionID: task.SessionID, Kind: job.Kind, TaskType: string(job.Kind),
+			MediaTier: task.MediaTier, Lane: core.LaneMedia, Provider: target.Provider, Model: target.Model,
+			BaselineModel: target.Model, JobID: "job_" + task.ID, OK: true,
+			Candidates: []core.Target{target}, Reason: []string{"重试任务 " + jobID}}
+		// 必须先入账再启动后台任务，否则快速完成时找不到可回填的记录。
+		if err := d.opt.Ledger.Insert(call); err != nil {
+			return nil, fmt.Errorf("无法登记重试费用：%w", err)
+		}
+	}
 	var newJob *core.Job
 	var err error
 	switch job.Kind {
@@ -470,6 +488,9 @@ func (d *MediaDriver) Retry(ctx context.Context, jobID string, model string) (*c
 		return nil, &core.ErrProvider{Summary: "只有视频和动画任务可以重试"}
 	}
 	if err != nil {
+		if d.opt.Ledger != nil {
+			_ = d.opt.Ledger.UpdateResult(task.ID, "", 0, false, err.Error())
+		}
 		return nil, err
 	}
 	return newJob, nil

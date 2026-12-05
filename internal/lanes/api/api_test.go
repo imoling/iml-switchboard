@@ -188,6 +188,37 @@ func TestErrorMapping(t *testing.T) {
 	}
 }
 
+// 读回包读到一半应用断开了：回包没坏，不能报「回包无法解析」；路由层仍要认得出是取消，不再换候选
+func TestCanceledMidStreamIsNotParseError(t *testing.T) {
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"写\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	d := NewAPIDriver([]Account{testAccount(srv.URL)}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; cancel() }()
+	_, err := d.Run(ctx, &core.Task{Prompt: "x", Stream: true}, core.Target{AccountID: "t1", Model: "glm-5.3"}, nil)
+	var pe *core.ErrProvider
+	if !errors.As(err, &pe) || strings.Contains(pe.Summary, "无法解析") || !strings.Contains(pe.Summary, "应用断开了连接") || pe.Retryable {
+		t.Fatalf("取消应报成应用断开：%v", err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("要包着 context.Canceled：%v", err)
+	}
+	// 还没收到回包就取消，同样的说法
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	cancel2()
+	_, err = d.Run(ctx2, &core.Task{Prompt: "x"}, core.Target{AccountID: "t1", Model: "glm-5.3"}, nil)
+	if !errors.As(err, &pe) || !strings.Contains(pe.Summary, "应用断开了连接") || !errors.Is(err, context.Canceled) {
+		t.Fatalf("发出前取消：%v", err)
+	}
+}
+
 func TestImagesGenerations(t *testing.T) {
 	var got imagesRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

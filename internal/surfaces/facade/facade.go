@@ -273,17 +273,16 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	fl, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(200)
+	sse := newSSE(w)
+	defer sse.stop()
 	chunk := func(delta map[string]any, finish any) {
 		b, _ := json.Marshal(map[string]any{"id": id, "object": "chat.completion.chunk", "created": created, "model": "router", "choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}}})
-		fmt.Fprintf(w, "data: %s\n\n", b)
-		if fl != nil {
-			fl.Flush()
-		}
+		sse.write("data: %s\n\n", b)
 	}
+	sse.keepalive(sseComment)
 	chunk(map[string]any{"role": "assistant", "content": ""}, nil)
 	streamed := false
 	call, res, err := s.router.Run(ctx, t, func(e core.Event) {
@@ -292,9 +291,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			chunk(map[string]any{"content": e.Text}, nil)
 		}
 	})
+	sse.stop()
 	if err != nil {
 		b, _ := json.Marshal(map[string]any{"error": map[string]any{"message": err.Error(), "type": "upstream_error"}})
-		fmt.Fprintf(w, "data: %s\n\n", b)
+		sse.write("data: %s\n\n", b)
 	} else {
 		if text := s.replyText(call, res); !streamed && text != "" {
 			chunk(map[string]any{"content": text}, nil)
@@ -311,10 +311,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		chunk(map[string]any{}, finishReason(res))
 		_ = call
 	}
-	fmt.Fprint(w, "data: [DONE]\n\n")
-	if fl != nil {
-		fl.Flush()
-	}
+	sse.write("data: [DONE]\n\n")
 }
 
 // replyText 是回给宿主的正文：文字照回；媒体产物没有正文，回路径，能对外提供的再加一行 Markdown 图片；

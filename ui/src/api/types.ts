@@ -126,6 +126,9 @@ export interface AppBaseline { model: string; display: string; default_model: st
 export interface HostModel { id: string; name: string; group: string; icon?: string; on: boolean; default?: boolean }
 /** 选中的按顺序排前面，其余候选跟在后面；custom 为假时新账号的型号会自动加进来 */
 export interface HostModelList { models: HostModel[]; custom: boolean }
+/** Claude Code 菜单里的一个固定位置（opus、sonnet、haiku、fable、custom）接管时填的型号 */
+export interface ClaudeSlot { key: string; label: string; use: string; model: string; default: string; name: string }
+export interface ClaudeSlotList { slots: ClaudeSlot[]; choices: HostModel[] }
 
 export interface Settings {
   monthly_api_limit_usd: number; subscription_yield_pct: number; default_mode: Mode; theme: ThemeId;

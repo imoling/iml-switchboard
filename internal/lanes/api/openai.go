@@ -445,6 +445,13 @@ func (d *APIDriver) Run(ctx context.Context, task *core.Task, target core.Target
 		res, err = d.readOnce(resp.Body)
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			// 读到一半连接被掐断：多半是应用等不及断开了，回包本身没问题，别报成「无法解析」
+			return nil, readAborted(acct.Provider, ctx.Err(), err)
+		}
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, &core.ErrProvider{Summary: acct.Provider + " 回复中途断了：网络或网关断开了连接", Raw: err.Error(), Retryable: true}
+		}
 		return nil, &core.ErrProvider{Summary: acct.Provider + " 回包无法解析：" + firstLine(err.Error()), Raw: err.Error(), Retryable: true}
 	}
 	if res.Model == "" {

@@ -1,4 +1,4 @@
-import type { Quota, Account, Call, Decision, Evaluation, HostModelList, Integration, IntegrationId, Job, MediaLibrary, Mode, Onboarding, Overview, QuickEvent, QuickPreview, Rules, Settings, Status, StreamEvent, Suggestion, Theme, Tier, UpdateInfo, HostTiers, PickKey, Price, AppBaseline, SmartSettings, Effort } from './types';
+import type { Quota, Account, Call, Decision, Evaluation, HostModelList, ClaudeSlotList, Integration, IntegrationId, Job, MediaLibrary, Mode, Onboarding, Overview, QuickEvent, QuickPreview, Rules, Settings, Status, StreamEvent, Suggestion, Theme, Tier, UpdateInfo, HostTiers, PickKey, Price, AppBaseline, SmartSettings, Effort } from './types';
 
 export const BASE = 'http://127.0.0.1:18081';
 const HEADERS = { 'X-IMLS-Client': 'ui' };
@@ -91,6 +91,9 @@ export const api = {
   hostModels: (id: IntegrationId) => get<HostModelList>(`/api/integrations/${id}/models`),
   /** 空数组表示回到默认 */
   setHostModels: (id: IntegrationId, models: string[]) => put<HostModelList>(`/api/integrations/${id}/models`, { models }),
+  claudeSlots: () => get<ClaudeSlotList>('/api/integrations/claude_code/slots'),
+  /** 某个位置给空串表示用默认 */
+  setClaudeSlots: (slots: Record<string, string>) => put<ClaudeSlotList>('/api/integrations/claude_code/slots', { slots }),
   hostTiers: (id: IntegrationId) => get<HostTiers>(`/api/integrations/${id}/tiers`),
   /** 某档或某类媒体给空数组表示跟全局 */
   setHostTiers: (id: IntegrationId, picks: Partial<Record<PickKey, string[]>>) => put<HostTiers>(`/api/integrations/${id}/tiers`, picks),

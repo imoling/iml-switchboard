@@ -341,21 +341,20 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fl, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(200)
+	sse := newSSE(w)
+	defer sse.stop()
 	seq := 0
 	send := func(event string, data map[string]any) {
 		data["type"] = event
 		data["sequence_number"] = seq
 		seq++
 		b, _ := json.Marshal(data)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
-		if fl != nil {
-			fl.Flush()
-		}
+		sse.write("event: %s\ndata: %s\n\n", event, b)
 	}
+	sse.keepalive(sseComment)
 	send("response.created", map[string]any{"response": respObject(id, req.Model, "in_progress", nil, nil)})
 	send("response.in_progress", map[string]any{"response": respObject(id, req.Model, "in_progress", nil, nil)})
 	outIndex := -1
@@ -374,6 +373,7 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		textSB.WriteString(e.Text)
 		send("response.output_text.delta", map[string]any{"output_index": outIndex, "item_id": msgID, "content_index": 0, "delta": e.Text})
 	})
+	sse.stop()
 	if err != nil {
 		send("response.failed", map[string]any{"response": map[string]any{"id": id, "object": "response", "status": "failed", "error": map[string]any{"code": "upstream_error", "message": err.Error()}}})
 		return

@@ -52,6 +52,7 @@ type Manager struct {
 	codexStamp   func() string
 
 	catalogMu     sync.Mutex // Codex 模型目录：接入页和启动时的同步可能同时走到
+	claudeMu      sync.Mutex // Claude Code 的 settings.json：接管开关、改菜单位置、opusplan 和后台同步可能同时在写
 	catalogFailed string     // 上一次生成失败时的 Codex 版本和型号
 }
 
@@ -141,7 +142,7 @@ func (m *Manager) view(id string) map[string]any {
 	case "claude_code":
 		if _, err := exec.LookPath("claude"); err != nil {
 			v["available"] = false
-			v["detail"] = "本机没有找到 claude 命令"
+			v["detail"] = sub.ClaudeMissing
 		}
 		if m.claudeRegistered() {
 			v["status"] = "connected"
@@ -448,7 +449,7 @@ func (m *Manager) claudeRegistered() bool {
 
 func (m *Manager) connectClaude(opts map[string]bool) error {
 	if _, err := exec.LookPath("claude"); err != nil {
-		return errors.New("本机没有找到 claude 命令")
+		return errors.New(sub.ClaudeMissing)
 	}
 	if !m.claudeRegistered() {
 		cmd := procutil.Command("claude", "mcp", "add", "-s", "user", mcpName, "--", m.exe, "mcp")
@@ -557,6 +558,8 @@ func (m *Manager) claudeModelIs(model string) bool {
 
 // setOpusplan 把 Claude Code 的默认模型切到 opusplan；关掉时恢复之前记住的值。
 func (m *Manager) setOpusplan(on bool) error {
+	m.claudeMu.Lock() // 和接管写的是同一个 settings.json：后台同步可能同时在写
+	defer m.claudeMu.Unlock()
 	b, err := os.ReadFile(m.settingsPath())
 	if err != nil {
 		return errors.New("没有找到 Claude Code 的设置文件")
@@ -885,9 +888,23 @@ func (m *Manager) workbuddySnippet() string {
 	return "// 加到 ~/.workbuddy/models.json 的数组里，或在 WorkBuddy 设置 → 模型 → 自定义里按这两条填\n" + string(b)
 }
 
+// workbuddyHas 看模型表里有没有我们写的条目。不能只认 router-auto：用户在接入页把它去掉后照样接得上，
+// 只认它就会一直显示没接入，改型号表也不再同步过去
 func (m *Manager) workbuddyHas() bool {
 	b, err := os.ReadFile(m.workbuddyModels())
-	return err == nil && bytes.Contains(b, []byte(`"router-auto"`))
+	if err != nil {
+		return false
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(b, &list) != nil {
+		return bytes.Contains(b, []byte(`"router-auto"`))
+	}
+	for _, raw := range list {
+		if isOurWBEntry(raw) {
+			return true
+		}
+	}
+	return false
 }
 
 // isOurWBEntry 判断 WorkBuddy 模型表里的一条是不是 Switchboard 写的：看厂商名，老版本只写了 id 的也认

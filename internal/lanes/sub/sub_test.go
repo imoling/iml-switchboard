@@ -299,7 +299,7 @@ func TestClaudeRunWithFakeBinary(t *testing.T) {
 
 func TestHealthMissing(t *testing.T) {
 	c := &ClaudeDriver{Bin: "/nonexistent/claude-xyz"}
-	if h := c.Health(context.Background()); h.Status != "missing" || h.Detail != "本机没有找到 claude 命令" {
+	if h := c.Health(context.Background()); h.Status != "missing" || h.Detail != ClaudeMissing {
 		t.Errorf("Claude missing 不对：%+v", h)
 	}
 	x := &CodexDriver{Bin: "/nonexistent/codex-xyz"}

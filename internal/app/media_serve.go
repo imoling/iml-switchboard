@@ -9,12 +9,12 @@ import (
 )
 
 // mediaURL 把数据目录 media/ 里的产物换成本机地址，宿主的 Markdown 才能把图显示出来；别处的文件不对外提供。
-func mediaURL(dir string) func(string) string {
+func mediaURL(dir, baseURL string) func(string) string {
 	return func(p string) string {
 		if filepath.Dir(p) != dir {
 			return ""
 		}
-		return BaseURL + "/media/" + url.PathEscape(filepath.Base(p))
+		return baseURL + "/media/" + url.PathEscape(filepath.Base(p))
 	}
 }
 

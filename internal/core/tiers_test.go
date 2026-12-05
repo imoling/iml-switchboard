@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/imoling/iml-switchboard/internal/config"
@@ -179,6 +180,25 @@ func TestAutoTierEscalates(t *testing.T) {
 		Messages: []Message{{Role: "user", Content: "这张图里写的是什么", Images: []string{"data:image/png;base64,AAAA"}}}}
 	if d := r.Decide(task); len(d.Candidates) != len(sameTier(d.Candidates)) {
 		t.Fatalf("指定了档位不该往上补：%+v", d.Candidates)
+	}
+}
+
+// 用户在 Claude Code 里选了高档，起标题的请求仍点名低档：记录里要写明是应用点的，别像跳了档
+func TestHostTierNote(t *testing.T) {
+	r, _, _ := newTestRouter(t)
+	d := r.Decide(&Task{Prompt: "起个标题", Source: "facade", Host: "claude_code", HostModel: "router-low", Tier: TierLow})
+	if why := strings.Join(d.Reason, "；"); !strings.Contains(why, "应用点名 router-low（Claude Code 起标题") || d.Tier != TierLow {
+		t.Fatalf("%s %v", d.Tier, d.Reason)
+	}
+	d = r.Decide(&Task{Prompt: "x", Source: "mcp", Tier: TierHigh})
+	if why := strings.Join(d.Reason, "；"); !strings.Contains(why, "调用方指定高档") {
+		t.Fatalf("MCP 参数指定的档位照旧：%v", d.Reason)
+	}
+	if got := HostTierNote("claude_desktop", "claude-opus-5"); got != "应用点名 router-high" {
+		t.Fatalf("Claude Desktop 借的名字要换成实际那一项：%q", got)
+	}
+	if HostTierNote("workbuddy", "router-mid") != "应用点名 router-mid" || HostTierNote("claude_code", "glm-5.3") != "" {
+		t.Fatal("别的应用不加 Claude Code 的说明；点名具体型号不走这条")
 	}
 }
 

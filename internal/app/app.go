@@ -29,19 +29,9 @@ import (
 	"github.com/imoling/iml-switchboard/internal/update"
 )
 
-// Addr 是后台监听地址，只在本机。环境变量 IMLS_ADDR 可覆盖（测试用）。
-var Addr = func() string {
-	if a := os.Getenv("IMLS_ADDR"); a != "" {
-		return a
-	}
-	return "127.0.0.1:18081"
-}()
-
-// BaseURL 是后台地址。
-var BaseURL = "http://" + Addr
-
 // App 是装配好的应用。
 type App struct {
+	port    localPort
 	Cfg     *config.Store
 	Ledger  *core.Ledger
 	Router  *core.Router
@@ -66,6 +56,10 @@ type App struct {
 
 // New 装配。
 func New(version string) (*App, error) {
+	port, err := configuredPort()
+	if err != nil {
+		return nil, err
+	}
 	cfg, err := config.Open()
 	if err != nil {
 		return nil, err
@@ -78,7 +72,7 @@ func New(version string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{Cfg: cfg, Ledger: ledger, Version: version}
+	a := &App{port: port, Cfg: cfg, Ledger: ledger, Version: version}
 	a.updates = &update.Checker{Current: version}
 	// 老记录的摘录里带着宿主注入的内容，升级后清一次
 	var done bool
@@ -163,7 +157,7 @@ func New(version string) (*App, error) {
 		}
 		return nil
 	})
-	a.Integr = integrations.New(cfg, a.exe, BaseURL, func() string { return cfg.Get().Settings.FacadeKey })
+	a.Integr = integrations.New(cfg, a.exe, a.BaseURL(), func() string { return cfg.Get().Settings.FacadeKey })
 	a.Router.SetBaselineDefault(a.Integr.OriginalModel)
 	a.Router.SetAppBilling(a.workbuddyBilling)
 	a.Laya = &laya.Manager{Dir: filepath.Join(dir, "laya"), Env: envWithoutProxy}
@@ -202,14 +196,14 @@ func New(version string) (*App, error) {
 		Build:         BuildID(), Quit: a.Quit, Laya: a.Laya,
 		Update: func(ctx context.Context, force bool) (any, error) { return a.updates.Check(ctx, force) }})
 	a.Facade = facade.New(a.Router, func() string { return cfg.Get().Settings.FacadeKey })
-	a.Facade.MediaURL = mediaURL(filepath.Join(dir, "media"))
+	a.Facade.MediaURL = mediaURL(filepath.Join(dir, "media"), a.BaseURL())
 	return a, nil
 }
 
 // mediaOptions 组装媒体驱动的依赖；没有项目目录时产物落到数据目录的 media/。
 func (a *App) mediaOptions(client *http.Client) media.Options {
 	dir := config.DataDir()
-	return media.Options{Jobs: a.Jobs, Accounts: a.API, Codex: a.Codex, Claude: a.Claude, Client: client, AnimRoot: filepath.Join(dir, "animations"),
+	return media.Options{Jobs: a.Jobs, Ledger: a.Ledger, Accounts: a.API, Codex: a.Codex, Claude: a.Claude, Client: client, AnimRoot: filepath.Join(dir, "animations"),
 		OutDir: func(t *core.Task) (string, error) {
 			if t.OutDir == "" && (t.ProjectDir == "" || filepath.Dir(filepath.Clean(t.ProjectDir)) == filepath.Clean(t.ProjectDir)) {
 				return filepath.Join(dir, "media"), nil
@@ -316,7 +310,7 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	a.Admin.Routes(mux)
 	a.Facade.Routes(mux)
-	mcpH := mcpsurface.HTTPHandler(BaseURL, a.Version, func() string { return a.Cfg.Get().Settings.FacadeKey })
+	mcpH := mcpsurface.HTTPHandler(a.BaseURL(), a.Version, func() string { return a.Cfg.Get().Settings.FacadeKey })
 	mux.Handle("GET /media/{name}", mediaHandler(filepath.Join(config.DataDir(), "media")))
 	mux.Handle("POST /mcp", mcpH)
 	mux.Handle("GET /mcp", mcpH)
@@ -356,9 +350,12 @@ func (a *App) Quit() {
 
 // Serve 启动后台直到 ctx 结束。
 func (a *App) Serve(ctx context.Context) error {
-	ln, err := net.Listen("tcp", Addr)
+	ln, err := a.port.listen(net.Listen)
+	if addrInUse(err) {
+		return fmt.Errorf("后台已经在运行，或端口 %d 被别的程序占用：%w", a.port, err)
+	}
 	if err != nil {
-		return errors.New("后台已经在运行，或端口 18081 被占用")
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -380,6 +377,7 @@ func (a *App) Serve(ctx context.Context) error {
 	a.startUpdateCheck(ctx)
 	go a.Integr.SyncCodexCatalog()
 	go a.Integr.SyncAntigravity()
+	go a.Integr.SyncClaudeTakeover()
 	err = srv.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -621,6 +619,8 @@ func (o *accountOps) Reload(cfg *config.Config) {
 	o.a.Router.Register(o.a.API)
 	o.a.Media = media.New(o.a.mediaOptions(o.a.httpClient()))
 	o.a.Router.Register(o.a.Media)
+	// 删掉或停用账号后，Claude Code 菜单里填的那个型号就路由不到了：马上改回默认，别等重启
+	go o.a.Integr.SyncClaudeTakeover()
 }
 
 type mediaOps struct{ a *App }

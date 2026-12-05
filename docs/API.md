@@ -1,6 +1,6 @@
 # 接口契约
 
-后台 `imls serve` 只监听 `127.0.0.1:18081`。三组接口：
+后台 `imls serve` 只监听 IPv4 回环地址 `127.0.0.1`。`IMLS_ADDR` 未设置或为空时使用 `127.0.0.1:18081`；本机测试可用 `IMLS_ADDR=127.0.0.1:18091` 更换端口。主机必须逐字匹配 `127.0.0.1`，端口必须是 1–65535 的 ASCII 十进制数字（允许前导零）。其他写法会导致后台和 stdio MCP 启动失败，不会回退到默认端口。桌面客户端仍使用默认端口。三组接口：
 
 | 前缀 | 给谁用 | 鉴权 |
 |---|---|---|
@@ -97,6 +97,8 @@ interface Account { id: string; kind: 'subscription' | 'api'; provider: string; 
 | PUT /api/integrations/{id} | 改选项 | `{options}` | integration |
 | GET /api/integrations/{id}/models | 宿主菜单里的型号表（Codex、WorkBuddy、pi、DeepSeek Harness、OpenClaw）：选中的按顺序排前面，第一个是宿主的默认 | | `{models:[{id,name,group,on,default?}], custom}` |
 | PUT /api/integrations/{id}/models | 保存型号表并立刻写进宿主；空数组回到默认（路由型号加各账号分进档位的型号，新账号自动进表） | `{models:[id]}` | 同上 |
+| GET /api/integrations/claude_code/slots | Claude Code `/model` 菜单的固定位置（opus、sonnet、haiku、fable、custom）接管时填的型号，和能填的候选 | | `{slots:[{key,label,use,model,default,name}], choices:[{id,name,group}]}` |
+| PUT /api/integrations/claude_code/slots | 保存位置填的型号；和默认一样表示用默认，额外一项给空串表示不加；已接管时立刻重写 settings.json | `{slots:{opus:"winwork-os-5.5"}}` | 同上 |
 | GET /api/integrations/{id}/tiers | 这个宿主自己的档位候选表，形状同 `/api/rules` 的 `tiers`；没自己排的档显示继承的顺序（全局表或内置排法），`custom` 为假 | | `{low|mid|high:{custom, picks, inherited}}` |
 | PUT /api/integrations/{id}/tiers | 保存宿主自己的档位候选表；某档给空数组表示跟全局 | `{low?:[id], mid?:[id], high?:[id]}` | 同上 |
 | GET /api/settings | 设置 | | `Settings` |

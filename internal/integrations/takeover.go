@@ -22,7 +22,8 @@ import (
 // claudeTakeoverKeys 是接管时会改动的 env 键；原值全部保存，关掉时逐个恢复（原本没有的删掉）。
 var claudeTakeoverKeys = []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
 	"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-	"ANTHROPIC_DEFAULT_OPUS_MODEL_NAME", "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME", "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME", "NO_PROXY"}
+	"ANTHROPIC_DEFAULT_OPUS_MODEL_NAME", "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME", "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME",
+	"ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME", "ANTHROPIC_CUSTOM_MODEL_OPTION", "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME", "NO_PROXY"}
 
 func takeoverSavePath(host string) string {
 	return filepath.Join(config.DataDir(), "takeover-"+host+".json")
@@ -79,8 +80,47 @@ func writeSettingsEnv(path string, top, env map[string]json.RawMessage) error {
 	return os.Rename(tmp, path)
 }
 
-// setClaudeTakeover 开：env 指向本机门面，opus/sonnet/haiku 映射成高/中/低档；关：恢复原值。
+// saveClaudeOriginals 记下接管前的原值，关接管时放回。原值文件里每个接管的键都有一项，原本没有的记成 null。
+// 0.9.0 及以前的原值文件只记了当时已有的键，缺的老键就是接管前没有：记成 null，不能拿此刻 env 里的值补，
+// 那是我们写的门面地址和档位。只有 0.10.0 新接管的键（Fable、额外一项）老版本不碰，此刻的值才是用户自己设的
+func (m *Manager) saveClaudeOriginals(save string, env map[string]json.RawMessage) error {
+	orig := map[string]json.RawMessage{}
+	b, err := os.ReadFile(save)
+	first := err != nil
+	if !first && json.Unmarshal(b, &orig) != nil {
+		return nil // 原值文件坏了：不覆盖，免得把我们写的当成原值
+	}
+	changed := false
+	for _, k := range claudeTakeoverKeys {
+		if _, had := orig[k]; had {
+			continue
+		}
+		v, ok := env[k]
+		if !ok || (!first && !newTakeoverKeys[k]) {
+			v = json.RawMessage("null")
+		}
+		orig[k] = v
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	out, _ := json.MarshalIndent(orig, "", "  ")
+	return os.WriteFile(save, out, 0o600)
+}
+
+// newTakeoverKeys 是 0.10.0 才开始接管的键
+var newTakeoverKeys = map[string]bool{"ANTHROPIC_DEFAULT_FABLE_MODEL": true, "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME": true,
+	"ANTHROPIC_CUSTOM_MODEL_OPTION": true, "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME": true}
+
+// setClaudeTakeover 开：env 指向本机门面，菜单里几个固定位置按接入页的设置填；关：恢复原值。
 func (m *Manager) setClaudeTakeover(on bool) error {
+	m.claudeMu.Lock()
+	defer m.claudeMu.Unlock()
+	return m.writeClaudeTakeover(on)
+}
+
+func (m *Manager) writeClaudeTakeover(on bool) error {
 	path := m.claudeSettingsPath()
 	top, env, err := readSettingsEnv(path)
 	if err != nil {
@@ -88,29 +128,21 @@ func (m *Manager) setClaudeTakeover(on bool) error {
 	}
 	save := takeoverSavePath("claude_code")
 	if on {
-		if _, err := os.Stat(save); err != nil {
-			// 第一次开才存原值；反复开关不会把我们自己写的值当成原值
-			orig := map[string]json.RawMessage{}
-			for _, k := range claudeTakeoverKeys {
-				if v, ok := env[k]; ok {
-					orig[k] = v
-				}
-			}
-			b, _ := json.MarshalIndent(orig, "", "  ")
-			if err := os.WriteFile(save, b, 0o600); err != nil {
-				return err
-			}
+		if err := m.saveClaudeOriginals(save, env); err != nil {
+			return err
 		}
 		set := map[string]string{
-			"ANTHROPIC_BASE_URL":                  m.facade,
-			"ANTHROPIC_AUTH_TOKEN":                m.facadeKey() + ".claude_code",
-			"ANTHROPIC_MODEL":                     "router-auto",
-			"ANTHROPIC_DEFAULT_OPUS_MODEL":        "router-high",
-			"ANTHROPIC_DEFAULT_SONNET_MODEL":      "router-mid",
-			"ANTHROPIC_DEFAULT_HAIKU_MODEL":       "router-low",
-			"ANTHROPIC_DEFAULT_OPUS_MODEL_NAME":   "Switchboard 高档",
-			"ANTHROPIC_DEFAULT_SONNET_MODEL_NAME": "Switchboard 中档",
-			"ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME":  "Switchboard 低档",
+			"ANTHROPIC_BASE_URL":   m.facade,
+			"ANTHROPIC_AUTH_TOKEN": m.facadeKey() + ".claude_code",
+			"ANTHROPIC_MODEL":      "router-auto",
+		}
+		for _, s := range m.claudeSlots().Slots {
+			if s.Model == "" { // 没填的位置不写，也清掉上次写的
+				delete(env, s.Env)
+				delete(env, s.Env+"_NAME")
+				continue
+			}
+			set[s.Env], set[s.Env+"_NAME"] = s.Model, s.Name
 		}
 		delete(env, "ANTHROPIC_API_KEY")
 		for k, v := range set {
@@ -135,7 +167,7 @@ func (m *Manager) setClaudeTakeover(on bool) error {
 		_ = json.Unmarshal(b, &orig)
 	}
 	for _, k := range claudeTakeoverKeys {
-		if v, ok := orig[k]; ok {
+		if v, ok := orig[k]; ok && string(v) != "null" {
 			env[k] = v
 		} else {
 			delete(env, k)

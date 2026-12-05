@@ -359,17 +359,16 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fl, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(200)
+	sse := newSSE(w)
+	defer sse.stop()
 	send := func(event string, data any) {
 		b, _ := json.Marshal(data)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
-		if fl != nil {
-			fl.Flush()
-		}
+		sse.write("event: %s\ndata: %s\n\n", event, b)
 	}
+	sse.keepalive(anthPing) // 工具调用要等整轮跑完才发得出去，这期间连接上不能一直没字节
 	send("message_start", map[string]any{"type": "message_start", "message": map[string]any{
 		"id": id, "type": "message", "role": "assistant", "model": req.Model, "content": []any{},
 		"stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": 0, "output_tokens": 0}}})
@@ -386,6 +385,7 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		}
 		send("content_block_delta", map[string]any{"type": "content_block_delta", "index": index, "delta": map[string]any{"type": "text_delta", "text": e.Text}})
 	})
+	sse.stop()
 	if err != nil {
 		send("error", map[string]any{"type": "error", "error": map[string]any{"type": "api_error", "message": err.Error()}})
 		return

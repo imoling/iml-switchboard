@@ -225,7 +225,7 @@ func (l *Ledger) RewriteTiers(fn func(*Call) Tier) (int, error) {
 
 // UpdateResult 任务完成后回填产物与费用。
 func (l *Ledger) UpdateResult(id string, path string, cost float64, ok bool, errText string) error {
-	_, err := l.db.Exec(`UPDATE calls SET result_path=?, cost_usd=?, ok=?, error=? WHERE id=?`, path, cost, boolInt(ok), errText, id)
+	_, err := l.db.Exec(`UPDATE calls SET result_path=?, cost_usd=?, baseline_cost_usd=CASE WHEN kind IN ('video','animation') THEN ? ELSE baseline_cost_usd END, ok=?, error=? WHERE id=?`, path, cost, cost, boolInt(ok), errText, id)
 	return err
 }
 

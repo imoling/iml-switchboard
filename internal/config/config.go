@@ -336,6 +336,9 @@ type Integration struct {
 	BaselineModel string `yaml:"baseline_model,omitempty" json:"baseline_model,omitempty"`
 	// BaselinePrice 是这个型号的单价；空表示用内置价目表
 	BaselinePrice *Price `yaml:"baseline_price,omitempty" json:"baseline_price,omitempty"`
+	// Slots 是 Claude Code 菜单里几个固定位置（opus、sonnet、haiku、fable、custom）接管时填的型号：
+	// 路由型号或账号里的具体型号；没填的位置用默认（高、中、低档、顶配、智能分派）
+	Slots map[string]string `yaml:"slots,omitempty" json:"slots,omitempty"`
 }
 
 // Price 是每百万 token 的单价；Currency 为 CNY 时按汇率折成美元。

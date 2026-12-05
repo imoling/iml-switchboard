@@ -136,6 +136,20 @@ func TestWorkBuddy(t *testing.T) {
 	}
 }
 
+// 用户在接入页把 router-auto 去掉了：写进去的条目照样能用，接入页也得显示已接入
+func TestWorkBuddyConnectedWithoutRouterAuto(t *testing.T) {
+	m, home := setup(t)
+	path := filepath.Join(home, ".workbuddy", "models.json")
+	_ = os.WriteFile(path, []byte(`[{"id":"deepseek-v4-pro","vendor":"DeepSeek"},{"id":"gpt-6-astra","name":"Switchboard · gpt-6-astra","vendor":"Switchboard"}]`), 0o644)
+	if !m.workbuddyHas() {
+		t.Fatal("模型表里有 Switchboard 写的条目，应算已接入")
+	}
+	_ = os.WriteFile(path, []byte(`[{"id":"deepseek-v4-pro","vendor":"DeepSeek"}]`), 0o644)
+	if m.workbuddyHas() {
+		t.Fatal("没有我们的条目，不算已接入")
+	}
+}
+
 // WinWork 内嵌的 Claude Code 用自己的配置目录；登记 MCP 时其它字段要原样保留，宿主名记为 winwork
 func TestWinWork(t *testing.T) {
 	m, home := setup(t)

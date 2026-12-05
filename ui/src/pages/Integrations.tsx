@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../api/client';
 import type { Integration, IntegrationId } from '../api/types';
 import { HostModelDialog } from '../components/HostModels';
+import { ClaudeSlotsDialog } from '../components/ClaudeSlots';
 import { HostTiersDialog } from '../components/HostTiers';
 import { HostBaselineRow } from '../components/HostBaseline';
 import { Dot, ErrorLine, Modal, SetRow, Toggle, toast } from '../components/ui';
@@ -33,7 +34,7 @@ const metaOf = (it: Integration): HostMeta => META[it.id] ?? { name: it.name || 
 
 /** 「接管模型」在几个应用里的后果各不相同 */
 const TAKEOVER_DESC: Partial<Record<IntegrationId, string>> = {
-  claude_code: '对话改走按量付费，订阅暂停；/model 里可选档位',
+  claude_code: '对话改走按量付费，订阅暂停',
   codex: '对话改走按量付费；彻底重启 Codex 生效',
   claude_desktop: '对话改走按量付费，订阅暂停；完全退出后重开生效',
   hermes: '主模型改走按量付费，型号 router-auto；重启 Hermes 生效',
@@ -61,6 +62,7 @@ export function Integrations({ onConnected }: { onConnected?: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [dialog, setDialog] = useState<IntegrationId | null>(null);
   const [tiersDialog, setTiersDialog] = useState<IntegrationId | null>(null);
+  const [slotsDialog, setSlotsDialog] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
   const [selId, setSelId] = useState<IntegrationId | null>(null);
@@ -159,6 +161,13 @@ export function Integrations({ onConnected }: { onConnected?: () => void }) {
     }
     if (it.baseline && (connected || !!it.options?.takeover || !!it.calls_7d || !!it.custom)) {
       rows.push(<HostBaselineRow key="baseline" host={it.id} value={it.baseline} onSaved={(b) => setData((old) => old?.map((x) => (x.id === it.id ? { ...x, baseline: b } : x)) ?? old)} />);
+    }
+    if (it.id === 'claude_code' && !!it.options?.takeover) {
+      rows.push(
+        <SetRow key="slots" title="/model 菜单" desc="改动在新开的会话里生效">
+          <button className="btn sm" onClick={() => setSlotsDialog(true)}>调整</button>
+        </SetRow>,
+      );
     }
     if (MODEL_LIST_HOSTS.has(it.id) && (it.id === 'codex' ? !!it.options?.takeover : connected)) {
       rows.push(
@@ -267,6 +276,7 @@ export function Integrations({ onConnected }: { onConnected?: () => void }) {
         <HostTiersDialog host={tiersDialog} hostName={selName || tiersDialog} onClose={() => setTiersDialog(null)}
           onSaved={(n) => setData((old) => old?.map((x) => (x.id === tiersDialog ? { ...x, tiers_custom: n } : x)) ?? old)} />
       )}
+      {slotsDialog && <ClaudeSlotsDialog onClose={() => setSlotsDialog(false)} />}
       {dialog && (
         <HostModelDialog host={dialog} hostName={selName || dialog} onClose={() => setDialog(null)}
           onSaved={(n) => setData((old) => old?.map((x) => (x.id === dialog ? { ...x, models_count: n } : x)) ?? old)} />

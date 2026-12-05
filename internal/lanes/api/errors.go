@@ -91,7 +91,7 @@ func ClassifyNetError(provider string, err error) error {
 		return nil
 	}
 	if errors.Is(err, context.Canceled) {
-		return err
+		return readAborted(provider, context.Canceled, err)
 	}
 	lower := strings.ToLower(err.Error())
 	var ne net.Error
@@ -106,6 +106,23 @@ func ClassifyNetError(provider string, err error) error {
 	}
 	return &core.ErrProvider{Summary: provider + " 请求失败：" + firstLine(err.Error()), Raw: err.Error(), Retryable: true}
 }
+
+// readAborted 是请求还没完就被这头取消的情况：应用断开（用户按了停止、等太久超时）或总时限到了。
+// 回包没坏，也不是网络问题；照原样报「无法解析」只会让人去查上游。仍包着 ctxErr，路由层靠它判断不再换候选
+func readAborted(provider string, ctxErr, err error) error {
+	summary := provider + " 没等到回复：应用断开了连接"
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		summary = provider + " 没等到回复：超过了等待时限"
+	}
+	return &abortErr{ErrProvider: core.ErrProvider{Summary: summary, Raw: err.Error()}, cause: ctxErr}
+}
+
+type abortErr struct {
+	core.ErrProvider
+	cause error
+}
+
+func (e *abortErr) Unwrap() []error { return []error{&e.ErrProvider, e.cause} }
 
 // IsModerationError 判断错误是否属于内容审核拦截（不可重试、换供应商也没意义）。
 func IsModerationError(err error) bool {

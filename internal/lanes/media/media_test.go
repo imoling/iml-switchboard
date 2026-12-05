@@ -645,6 +645,72 @@ func TestCancelRetryAndLostTask(t *testing.T) {
 	}
 }
 
+type billingVideo struct{ fakeVideo }
+
+func (v *billingVideo) Download(ctx context.Context, url, path string) error {
+	return os.WriteFile(path, []byte("MP4"), 0o600)
+}
+
+func TestRetryBilling(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			ledger, err := core.OpenLedger(filepath.Join(t.TempDir(), "ledger.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ledger.Close()
+			original := &core.Call{ID: "original", TS: time.Now(), Kind: core.KindVideo, CostUSD: 2, OK: true}
+			if err := ledger.Insert(original); err != nil {
+				t.Fatal(err)
+			}
+			finished := make(chan *core.Job, 2)
+			store := core.NewJobStore(ledger, func(j *core.Job) {
+				if j.Status == "done" || j.Status == "failed" {
+					if err := ledger.UpdateResult(j.CallID, j.ResultPath, j.CostUSD, j.Status == "done", j.Error); err != nil {
+						t.Error(err)
+					}
+					finished <- j
+				}
+			})
+			vp := &billingVideo{fakeVideo{name: "ark", url: "https://example.invalid/video.mp4"}}
+			if fail {
+				vp.submitErr = errors.New("submit failed")
+			}
+			d := New(Options{Jobs: store, Ledger: ledger, VideoProviders: map[string]VideoProvider{"ark": vp}, PollBase: time.Millisecond})
+			_ = store.Put(&core.Job{ID: "old", CallID: original.ID, Kind: core.KindVideo, Provider: "ark", Task: &core.Task{
+				ID: original.ID, Kind: core.KindVideo, Host: "test-host", OutDir: t.TempDir(), JudgeCostUSD: 0.3,
+			}})
+			for range 2 {
+				j, err := d.Retry(context.Background(), "old", "doubao-seedance-2-0-fast-260128")
+				if err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-finished:
+				case <-time.After(3 * time.Second):
+					t.Fatal("retry did not finish")
+				}
+				c, err := ledger.Get(j.CallID)
+				if err != nil || c == nil {
+					t.Fatalf("missing retry bill: %v", err)
+				}
+				want := UsageFor(j.Model, "", 5).CostUSD
+				if fail {
+					want = 0
+				}
+				if c.ID == original.ID || c.JobID != j.ID || c.CostUSD != want || c.BaselineCostUSD != want || c.OK == fail || c.Host != "test-host" || j.Task.JudgeCostUSD != 0 {
+					t.Fatalf("incorrect retry bill: %+v", c)
+				}
+			}
+			old, _ := ledger.Get(original.ID)
+			n, err := ledger.Count(core.ListFilter{})
+			if err != nil || n != 3 || old.CostUSD != 2 {
+				t.Fatalf("retry overwrote or duplicated bills: count=%d old=%+v err=%v", n, old, err)
+			}
+		})
+	}
+}
+
 // 服务端说队列满：原地等一会再提交，不急着换候选或报错
 func TestBusyRetry(t *testing.T) {
 	old := busyWaits

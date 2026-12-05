@@ -25,8 +25,9 @@ func TestMediaServeOnlyFilesInDir(t *testing.T) {
 			t.Fatalf("%s 应为 %d，得到 %d", path, want, resp.StatusCode)
 		}
 	}
-	u := mediaURL(dir)
-	if got := u(filepath.Join(dir, "红 杏.png")); got != BaseURL+"/media/%E7%BA%A2%20%E6%9D%8F.png" {
+	const baseURL = "http://127.0.0.1:18091"
+	u := mediaURL(dir, baseURL)
+	if got := u(filepath.Join(dir, "红 杏.png")); got != baseURL+"/media/%E7%BA%A2%20%E6%9D%8F.png" {
 		t.Fatalf("地址不对：%s", got)
 	}
 	if u(filepath.Join(dir, "sub", "a.png")) != "" || u("/elsewhere/a.png") != "" {

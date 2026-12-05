@@ -77,6 +77,8 @@ func (fakeIntegr) Update(id string, o map[string]bool) (map[string]any, error) {
 func (fakeIntegr) HostModels(id string) (any, error) {
 	return map[string]any{"models": []map[string]any{{"id": "router-auto", "on": true}}, "custom": false}, nil
 }
+func (fakeIntegr) ClaudeSlots() (any, error)                      { return nil, nil }
+func (fakeIntegr) SetClaudeSlots(map[string]string) (any, error) { return nil, nil }
 func (fakeIntegr) SetHostModels(id string, ids []string) (any, error) {
 	return map[string]any{"models": ids, "custom": len(ids) > 0}, nil
 }

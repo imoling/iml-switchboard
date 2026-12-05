@@ -22,7 +22,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          go vet ./... 2>&1 | tee go-test.log
+          go build -o "$RUNNER_TEMP/imls-check.exe" ./cmd/imls 2>&1 | tee go-test.log
+          go test ./internal/app -run '^(TestConfiguredLocalAddress|TestUnconfiguredAppCannotListen)$' -v -count=1 2>&1 | tee -a go-test.log
+          go vet ./... 2>&1 | tee -a go-test.log
           go test ./... -timeout 600s 2>&1 | tee -a go-test.log
       # 日志要管理员权限才能下载；把失败明细写成注释，公开可读
       - name: 失败明细

@@ -74,6 +74,9 @@ func (d *ClaudeDriver) now() time.Time {
 	return time.Now()
 }
 
+// ClaudeMissing 是找不到 claude 命令时给用户看的提示。VS Code 扩展自带的那份不在 PATH 上，派不了活
+const ClaudeMissing = "本机没有找到 claude 命令：终端里装一份 Claude Code，比如 brew install --cask claude-code"
+
 func (d *ClaudeDriver) bin() string {
 	if d.Bin != "" {
 		return d.Bin
@@ -354,7 +357,7 @@ func ParseClaudeStream(data string, emit func(core.Event)) ClaudeParsed {
 func (d *ClaudeDriver) Run(ctx context.Context, task *core.Task, target core.Target, emit func(core.Event)) (*core.Result, error) {
 	bin := lookBin(d.bin())
 	if bin == "" {
-		return nil, &core.ErrProvider{Summary: "Claude 不可用：本机没有找到 claude 命令", Retryable: true}
+		return nil, &core.ErrProvider{Summary: "Claude 不可用：" + ClaudeMissing, Retryable: true}
 	}
 	dir := ""
 	if needsWrite(task) {
@@ -493,7 +496,7 @@ func (d *ClaudeDriver) timeout() time.Duration {
 func (d *ClaudeDriver) Health(ctx context.Context) core.Health {
 	bin := lookBin(d.bin())
 	if bin == "" {
-		return core.Health{Status: "missing", Detail: "本机没有找到 claude 命令"}
+		return core.Health{Status: "missing", Detail: ClaudeMissing}
 	}
 	ver := versionOf(ctx, bin)
 	if ver == "" {

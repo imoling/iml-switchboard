@@ -152,7 +152,12 @@ func (r *Router) Decide(t *Task) *Decision {
 	explicitTier := hit.Tier
 	if t.Tier != "" { // 调用方（MCP 参数、重做按钮）指定的档位优先级最高
 		explicitTier = t.Tier
-		d.Reason = append(d.Reason, "调用方指定"+TierLabel(t.Tier))
+		if why := HostTierNote(t.Host, t.HostModel); why != "" {
+			// 用户在应用里选了高档，起标题、子代理这类后台请求仍按应用自己点的型号来：写明是谁点的，别像是跳了档
+			d.Reason = append(d.Reason, why+"，"+TierLabel(t.Tier))
+		} else {
+			d.Reason = append(d.Reason, "调用方指定"+TierLabel(t.Tier))
+		}
 	} else if hit.Tier != "" {
 		d.Reason = append(d.Reason, fmt.Sprintf("显式指令「%s」→ %s", hit.Word, TierLabel(hit.Tier)))
 	}

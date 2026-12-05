@@ -55,6 +55,9 @@ type IntegrationOps interface {
 	// HostModels 和 SetHostModels 管宿主菜单里列出的型号表（Codex、WorkBuddy、pi 等）；ids 为空表示回到默认
 	HostModels(id string) (any, error)
 	SetHostModels(id string, ids []string) (any, error)
+	// ClaudeSlots 和 SetClaudeSlots 管 Claude Code 菜单里几个固定位置接管时填的型号
+	ClaudeSlots() (any, error)
+	SetClaudeSlots(slots map[string]string) (any, error)
 	AddCustom(name string) (map[string]any, error)
 	DeleteCustom(id string) error
 }
@@ -182,6 +185,8 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	h("PUT /api/integrations/{id}", s.integrationUpdate)
 	h("GET /api/integrations/{id}/models", s.integrationModels)
 	h("PUT /api/integrations/{id}/models", s.integrationSetModels)
+	h("GET /api/integrations/claude_code/slots", s.claudeSlots)
+	h("PUT /api/integrations/claude_code/slots", s.setClaudeSlots)
 	h("GET /api/integrations/{id}/tiers", s.integrationTiers)
 	h("PUT /api/integrations/{id}/tiers", s.integrationSetTiers)
 	h("PUT /api/integrations/{id}/baseline", s.integrationSetBaseline)
@@ -2196,6 +2201,21 @@ func (s *Server) integrationSetModels(w http.ResponseWriter, r *http.Request) (a
 		return nil, err
 	}
 	return s.d.Integr.SetHostModels(r.PathValue("id"), in.Models)
+}
+
+func (s *Server) claudeSlots(w http.ResponseWriter, r *http.Request) (any, error) {
+	return s.d.Integr.ClaudeSlots()
+}
+
+// setClaudeSlots 保存位置填的型号；写进 settings.json 失败时已经存下，连同错误一起告诉界面
+func (s *Server) setClaudeSlots(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Slots map[string]string `json:"slots"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	return s.d.Integr.SetClaudeSlots(in.Slots)
 }
 
 // --- 设置 ---

@@ -41,6 +41,12 @@ func (f *fake) Run(ctx context.Context, t *core.Task, tg core.Target, emit func(
 func (f *fake) Health(ctx context.Context) core.Health { return core.Health{Status: "ok"} }
 
 func setup(t *testing.T) (*httptest.Server, *fake, *fake) {
+	claude, api := &fake{id: core.LaneClaudeSub}, &fake{id: core.LaneAPI}
+	return setupWith(t, claude, api), claude, api
+}
+
+// setupWith 用给定的驱动起一个门面
+func setupWith(t *testing.T, drivers ...core.Driver) *httptest.Server {
 	dir := t.TempDir()
 	t.Setenv("IMLS_DATA_DIR", dir)
 	cs, _ := config.Open()
@@ -52,14 +58,14 @@ func setup(t *testing.T) (*httptest.Server, *fake, *fake) {
 	l, _ := core.OpenLedger(filepath.Join(dir, "l.db"))
 	t.Cleanup(func() { l.Close() })
 	r := core.NewRouter(cs, l, core.NewRegistry(0.14), core.NewQuotaManager(l, func() float64 { return 70 }))
-	claude, api := &fake{id: core.LaneClaudeSub}, &fake{id: core.LaneAPI}
-	r.Register(claude)
-	r.Register(api)
+	for _, d := range drivers {
+		r.Register(d)
+	}
 	mux := http.NewServeMux()
 	New(r, func() string { return "k" }).Routes(mux)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
-	return ts, claude, api
+	return ts
 }
 
 func post(ts *httptest.Server, path, key string, body any) (*http.Response, string) {
