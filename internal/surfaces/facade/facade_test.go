@@ -17,13 +17,15 @@ import (
 )
 
 type fake struct {
-	id   core.LaneID
-	last *core.Task
+	id         core.LaneID
+	last       *core.Task
+	lastEffort string
 }
 
 func (f *fake) ID() core.LaneID { return f.id }
 func (f *fake) Run(ctx context.Context, t *core.Task, tg core.Target, emit func(core.Event)) (*core.Result, error) {
 	f.last = t
+	f.lastEffort = tg.Effort
 	if t.Kind == core.KindImage { // 媒体渠道没有流式文字
 		return &core.Result{Path: "/tmp/imls-test/红杏.png", Model: tg.Model}, nil
 	}
@@ -585,5 +587,66 @@ func TestResponsesAPI(t *testing.T) {
 	_, body = postResp(ts, "k", map[string]any{"model": "router-auto", "stream": true, "input": "你好"})
 	if !strings.Contains(body, "response.output_text.delta") || !strings.Contains(body, "response.output_text.done") {
 		t.Fatalf("%s", body)
+	}
+}
+
+func TestFacadeEffortPassthrough(t *testing.T) {
+	ts, claude, api := setup(t)
+	lastEffort := func() string {
+		if api.last != nil {
+			return api.lastEffort
+		}
+		return claude.lastEffort
+	}
+	reset := func() {
+		api.last, api.lastEffort = nil, ""
+		claude.last, claude.lastEffort = nil, ""
+	}
+
+	// /v1/chat/completions
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"chat reasoning_effort", map[string]any{"model": "router-auto", "reasoning_effort": "xhigh", "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "xhigh"},
+		{"chat reasoning_effort off", map[string]any{"model": "router-auto", "reasoning_effort": "OFF", "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "none"},
+		{"chat reasoning.effort fallback", map[string]any{"model": "router-auto", "reasoning": map[string]string{"effort": "minimal"}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "low"},
+		{"chat reasoning_effort beats reasoning.effort", map[string]any{"model": "router-auto", "reasoning_effort": "max", "reasoning": map[string]string{"effort": "low"}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "max"},
+	} {
+		reset()
+		resp, body := post(ts, "/v1/chat/completions", "k", tc.body)
+		if resp.StatusCode != 200 || lastEffort() != tc.want {
+			t.Errorf("%s: status=%d effort=%q want=%q body=%s", tc.name, resp.StatusCode, lastEffort(), tc.want, body)
+		}
+	}
+
+	// /v1/responses
+	reset()
+	resp, body := postResp(ts, "k", map[string]any{"model": "router-auto", "reasoning": map[string]string{"effort": "xhigh"}, "input": "hi"})
+	if resp.StatusCode != 200 || lastEffort() != "xhigh" {
+		t.Errorf("responses reasoning.effort: status=%d effort=%q want=xhigh body=%s", resp.StatusCode, lastEffort(), body)
+	}
+
+	// /v1/messages
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"anth output_config", map[string]any{"model": "router-auto", "max_tokens": 100, "output_config": map[string]string{"effort": "high"}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "high"},
+		{"anth output_config beats thinking", map[string]any{"model": "router-auto", "max_tokens": 100, "output_config": map[string]string{"effort": "max"}, "thinking": map[string]any{"type": "enabled", "budget_tokens": 1024}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "max"},
+		{"anth thinking disabled", map[string]any{"model": "router-auto", "max_tokens": 100, "thinking": map[string]any{"type": "disabled"}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "none"},
+		{"anth thinking enabled zero", map[string]any{"model": "router-auto", "max_tokens": 100, "thinking": map[string]any{"type": "enabled", "budget_tokens": 0}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, ""},
+		{"anth thinking enabled low", map[string]any{"model": "router-auto", "max_tokens": 100, "thinking": map[string]any{"type": "enabled", "budget_tokens": 4096}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "low"},
+		{"anth thinking enabled medium", map[string]any{"model": "router-auto", "max_tokens": 100, "thinking": map[string]any{"type": "enabled", "budget_tokens": 16384}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "medium"},
+		{"anth thinking enabled high", map[string]any{"model": "router-auto", "max_tokens": 100, "thinking": map[string]any{"type": "enabled", "budget_tokens": 32768}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, "high"},
+		{"anth thinking adaptive no output_config", map[string]any{"model": "router-auto", "max_tokens": 100, "thinking": map[string]any{"type": "adaptive"}, "messages": []map[string]string{{"role": "user", "content": "hi"}}}, ""},
+	} {
+		reset()
+		resp, body := postAnth(ts, "k", tc.body)
+		if resp.StatusCode != 200 || lastEffort() != tc.want {
+			t.Errorf("%s: status=%d effort=%q want=%q body=%s", tc.name, resp.StatusCode, lastEffort(), tc.want, body)
+		}
 	}
 }

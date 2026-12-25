@@ -204,6 +204,14 @@ func New(version string) (*App, error) {
 func (a *App) mediaOptions(client *http.Client) media.Options {
 	dir := config.DataDir()
 	return media.Options{Jobs: a.Jobs, Ledger: a.Ledger, Accounts: a.API, Codex: a.Codex, Claude: a.Claude, Client: client, AnimRoot: filepath.Join(dir, "animations"),
+		TextRun: func(ctx context.Context, prompt string) (string, error) {
+			t := &core.Task{Kind: core.KindText, Tier: core.TierHigh, Prompt: prompt, Source: "media", CreatedAt: time.Now()}
+			_, res, err := a.Router.Run(ctx, t, nil)
+			if err != nil {
+				return "", err
+			}
+			return res.Text, nil
+		},
 		OutDir: func(t *core.Task) (string, error) {
 			if t.OutDir == "" && (t.ProjectDir == "" || filepath.Dir(filepath.Clean(t.ProjectDir)) == filepath.Clean(t.ProjectDir)) {
 				return filepath.Join(dir, "media"), nil

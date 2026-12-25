@@ -82,34 +82,6 @@ func TestClaudeMdAndCommandsAndOpusplan(t *testing.T) {
 	}
 }
 
-func TestHermes(t *testing.T) {
-	m, home := setup(t)
-	if _, err := m.Connect("hermes", nil); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(filepath.Join(home, ".hermes", "config.yaml"))
-	s := string(b)
-	for _, want := range []string{"# 这是注释，不能丢", "mcp_servers:", "iml-switchboard:", "command: /usr/local/bin/imls", "IMLS_HOST: hermes", "image_gen:", "base_url: http://127.0.0.1:18081/v1", "api_key: imls-key", "_config_version: 33"} {
-		if !strings.Contains(s, want) {
-			t.Fatalf("缺少 %q：\n%s", want, s)
-		}
-	}
-	if m.view("hermes")["status"] != "connected" {
-		t.Fatal("应为 connected")
-	}
-	backups, _ := filepath.Glob(filepath.Join(home, ".hermes", "config.yaml.bak-imls-*"))
-	if len(backups) != 1 {
-		t.Fatal("应有一份备份")
-	}
-	if _, err := m.Disconnect("hermes"); err != nil {
-		t.Fatal(err)
-	}
-	b, _ = os.ReadFile(filepath.Join(home, ".hermes", "config.yaml"))
-	if strings.Contains(string(b), "iml-switchboard") || strings.Contains(string(b), "image_gen") || !strings.Contains(string(b), "homeassistant") {
-		t.Fatalf("断开后应干净：\n%s", b)
-	}
-}
-
 func TestWorkBuddy(t *testing.T) {
 	m, home := setup(t)
 	if _, err := m.Connect("workbuddy", nil); err != nil {
@@ -118,7 +90,7 @@ func TestWorkBuddy(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(home, ".workbuddy", "models.json"))
 	s := string(b)
 	// 没有按量付费账号时写进去的是六个路由型号：自动分档、智能分派、三个档位、订阅优先
-	if !strings.Contains(s, `"router-auto"`) || !strings.Contains(s, `"router-smart"`) || !strings.Contains(s, `"router-sub"`) || !strings.Contains(s, `"deepseek-v4-pro"`) || strings.Count(s, `"apiKey": "imls-key"`) != 6 {
+	if !strings.Contains(s, `"router-auto"`) || !strings.Contains(s, `"router-smart"`) || !strings.Contains(s, `"router-sub"`) || !strings.Contains(s, `"deepseek-v4-pro"`) || strings.Count(s, `"apiKey": "imls-key"`) != 6 || strings.Count(s, `"supportsReasoning": true`) != 6 {
 		t.Fatalf("%s", s)
 	}
 	_, _ = m.Connect("workbuddy", nil) // 幂等
@@ -221,36 +193,6 @@ func TestWorkBuddyWinWorkEntries(t *testing.T) {
 	b, _ = os.ReadFile(filepath.Join(home, ".workbuddy", "models.json"))
 	if strings.Contains(string(b), "winwork-") || !strings.Contains(string(b), `"deepseek-v4-pro"`) {
 		t.Fatalf("断开应去掉我们的全部条目：%s", b)
-	}
-}
-
-// Hermes 的接管：主模型改指到 Switchboard，关掉原样放回；别的段不动
-func TestHermesTakeover(t *testing.T) {
-	m, home := setup(t)
-	cfg := filepath.Join(home, ".hermes", "config.yaml")
-	b, _ := os.ReadFile(cfg)
-	_ = os.WriteFile(cfg, append([]byte("model:\n  default: anthropic/claude-opus-4\n  provider: openrouter\n"), b...), 0o600)
-	if m.view("hermes")["options"].(map[string]bool)["takeover"] {
-		t.Fatal("接管前不该是开的")
-	}
-	if _, err := m.Update("hermes", map[string]bool{"takeover": true}); err != nil {
-		t.Fatal(err)
-	}
-	s, _ := os.ReadFile(cfg)
-	for _, want := range []string{"provider: custom", "base_url: http://127.0.0.1:18081/v1", "default: router-auto", "api_key: imls-key", "homeassistant"} {
-		if !strings.Contains(string(s), want) {
-			t.Fatalf("缺少 %q：\n%s", want, s)
-		}
-	}
-	if !m.view("hermes")["options"].(map[string]bool)["takeover"] {
-		t.Fatal("接管后应是开的")
-	}
-	if _, err := m.Update("hermes", map[string]bool{"takeover": false}); err != nil {
-		t.Fatal(err)
-	}
-	s, _ = os.ReadFile(cfg)
-	if !strings.Contains(string(s), "provider: openrouter") || !strings.Contains(string(s), "default: anthropic/claude-opus-4") || strings.Contains(string(s), "router-auto") {
-		t.Fatalf("关掉后应放回原来的 model 段：\n%s", s)
 	}
 }
 

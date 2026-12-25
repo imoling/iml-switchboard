@@ -467,8 +467,24 @@ func TestChatEffort(t *testing.T) {
 	if b := run("custom", "low"); b["reasoning_effort"] != "low" {
 		t.Errorf("自定义服务应写 reasoning_effort：%v", b)
 	}
+	for _, e := range []string{"none", "low", "medium", "high", "xhigh", "max"} {
+		if b := run("custom", e); b["reasoning_effort"] != e {
+			t.Errorf("custom %s 应原样写入：%v", e, b)
+		}
+		if b := run("302ai", e); b["reasoning_effort"] != e {
+			t.Errorf("302ai %s 应原样写入：%v", e, b)
+		}
+	}
+	for in, want := range map[string]string{"none": "none", "low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"} {
+		if b := run("winwork", in); b["reasoning_effort"] != want || b["reasoning"] != nil {
+			t.Errorf("winwork %s 应映射为 %s：%v", in, want, b)
+		}
+	}
 	if b := run("openrouter", "high"); b["reasoning"] == nil || b["reasoning"].(map[string]any)["effort"] != "high" || b["reasoning_effort"] != nil {
 		t.Errorf("OpenRouter 应写 reasoning.effort：%v", b)
+	}
+	if b := run("openrouter", "max"); b["reasoning"] == nil || b["reasoning"].(map[string]any)["effort"] != "xhigh" || b["reasoning_effort"] != nil {
+		t.Errorf("OpenRouter max 应映射为 xhigh：%v", b)
 	}
 	if b := run("zhipu", "low"); b["reasoning_effort"] != nil || b["reasoning"] != nil {
 		t.Errorf("不支持的服务不该写思考强度：%v", b)

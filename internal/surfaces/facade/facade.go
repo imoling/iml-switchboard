@@ -145,13 +145,17 @@ type oaiMessage struct {
 }
 
 type chatReq struct {
-	Model      string          `json:"model"`
-	Messages   []oaiMessage    `json:"messages"`
-	Stream     bool            `json:"stream"`
-	Tools      json.RawMessage `json:"tools"`
-	ToolChoice json.RawMessage `json:"tool_choice"`
-	MaxTokens  int             `json:"max_tokens"`
-	User       string          `json:"user"`
+	Model           string          `json:"model"`
+	Messages        []oaiMessage    `json:"messages"`
+	Stream          bool            `json:"stream"`
+	Tools           json.RawMessage `json:"tools"`
+	ToolChoice      json.RawMessage `json:"tool_choice"`
+	MaxTokens       int             `json:"max_tokens"`
+	User            string          `json:"user"`
+	ReasoningEffort string          `json:"reasoning_effort"`
+	Reasoning       *struct {
+		Effort string `json:"effort"`
+	} `json:"reasoning"`
 }
 
 // 把 OpenAI 的 content（字符串或分段数组）拍平成文本 + 图片列表。
@@ -190,6 +194,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := &core.Task{Kind: core.KindText, Source: "facade", Host: hostOf(r), Tools: req.Tools, ToolChoice: req.ToolChoice, MaxTokens: req.MaxTokens, Stream: req.Stream, SessionID: req.User}
+	if e := config.NormalizeEffort(req.ReasoningEffort); e != "" {
+		t.Effort = e
+	} else if req.Reasoning != nil {
+		t.Effort = config.NormalizeEffort(req.Reasoning.Effort)
+	}
 	hasTools := len(req.Tools) > 0 && string(req.Tools) != "null" && string(req.Tools) != "[]"
 	if req.Model == "router-sub" && hasTools {
 		oaiErr(w, 400, "invalid_request_error", "router-sub 只接不带工具的请求，带工具请改用 router-auto")

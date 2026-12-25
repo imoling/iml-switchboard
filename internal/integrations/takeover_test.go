@@ -170,6 +170,15 @@ func TestCodexCatalog(t *testing.T) {
 	if rows["router-auto"]["context_window"] != float64(200000) || rows["router-high"]["context_window"] != float64(500000) || rows["router-mid"]["context_window"] != float64(272000) {
 		t.Fatalf("窗口取可能落到的型号里最小的，不知道时沿用模板：%v %v %v", rows["router-auto"]["context_window"], rows["router-high"]["context_window"], rows["router-mid"]["context_window"])
 	}
+	levels, _ := rows["router-auto"]["supported_reasoning_levels"].([]any)
+	var gotEfforts []string
+	for _, lv := range levels {
+		m, _ := lv.(map[string]any)
+		gotEfforts = append(gotEfforts, m["effort"].(string))
+	}
+	if strings.Join(gotEfforts, ",") != "low,medium,high,xhigh" || rows["router-auto"]["default_reasoning_level"] != "medium" {
+		t.Fatalf("推理档位不对：default=%v levels=%v", rows["router-auto"]["default_reasoning_level"], gotEfforts)
+	}
 
 	// 账号增减后目录跟上
 	_ = m.cfg.Update(func(c *config.Config) error {

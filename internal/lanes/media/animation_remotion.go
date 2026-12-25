@@ -42,6 +42,8 @@ func defaultRunner(ctx context.Context, dir string, env []string, name string, a
 type Remotion struct {
 	// Claude 是写代码用的订阅驱动。
 	Claude core.Driver
+	// TextRun 是 Claude 订阅不可用时的回退文字模型回调。
+	TextRun func(ctx context.Context, prompt string) (string, error)
 	// Root 是所有动画工程的根目录。
 	Root string
 	// Exec 是命令执行器；nil 用真实子进程。
@@ -90,8 +92,8 @@ func (r *Remotion) Precheck() error {
 	if _, err := r.lookPath("npm"); err != nil {
 		return &core.ErrProvider{Summary: "动画需要本机安装 Node：找不到 npm", Raw: err.Error(), Retryable: false}
 	}
-	if r.Claude == nil {
-		return &core.ErrProvider{Summary: "动画需要 Claude 渠道写代码：先登录 claude", Retryable: false}
+	if r.Claude == nil && r.TextRun == nil {
+		return &core.ErrProvider{Summary: "动画需要可用的代码模型：登录 Claude 或添加按量付费账号", Retryable: false}
 	}
 	return nil
 }
@@ -161,11 +163,142 @@ func revisePrompt(instruction string, seconds int) string {
 	return fmt.Sprintf("在现有 src/Main.tsx 的基础上按下面的指令修改动画。时长仍为 %d 秒、30fps、1920x1080；只改 src/Main.tsx；改完简短回复「已修改」。\n\n指令：\n%s", seconds, instruction)
 }
 
-// askClaude 让 Claude 驱动在工程目录里改代码。
+// textCodePrompt 构造发给文字模型的提示词，要求只返回完整 src/Main.tsx 代码块。
+func textCodePrompt(currentCode, instruction string) string {
+	return fmt.Sprintf(
+		"你是一个 Remotion 动画工程师。下面给出了当前 src/Main.tsx 的完整源码，请按要求修改并输出修改后的完整 src/Main.tsx 文件。\n\n"+
+			"要求：\n"+
+			"- 只返回一个 markdown tsx 代码块，包含完整的 src/Main.tsx 源码\n"+
+			"- 保持具名导出 Main 与 DURATION_SECONDS\n"+
+			"- 只用 remotion、react 自带的能力，不用外部字体和网络资源\n"+
+			"- 不要输出多余解释\n\n"+
+			"当前 src/Main.tsx：\n```tsx\n%s\n```\n\n"+
+			"修改要求：\n%s",
+		currentCode, instruction,
+	)
+}
+
+type fencedBlock struct {
+	lang string
+	code string
+}
+
+// extractTSX 从文字模型回复中提取 Main.tsx 源码，优先取 tsx/ts/typescript 围栏块，其次取无语言标签的围栏块。
+func extractTSX(reply string) (string, bool) {
+	lines := strings.Split(strings.ReplaceAll(reply, "\r\n", "\n"), "\n")
+	var blocks []fencedBlock
+	inFence := false
+	lang := ""
+	var buf []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !inFence {
+			if strings.HasPrefix(trimmed, "```") {
+				inFence = true
+				tag := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmed, "```")))
+				if fields := strings.Fields(tag); len(fields) > 0 {
+					lang = fields[0]
+				} else {
+					lang = ""
+				}
+				buf = buf[:0]
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") {
+			blocks = append(blocks, fencedBlock{lang: lang, code: strings.TrimSpace(strings.Join(buf, "\n"))})
+			inFence = false
+			lang = ""
+			buf = buf[:0]
+			continue
+		}
+		buf = append(buf, line)
+	}
+
+	if code, ok := pickBlock(blocks, func(l string) bool {
+		return l == "tsx" || l == "ts" || l == "typescript"
+	}); ok {
+		return code, true
+	}
+	if code, ok := pickBlock(blocks, func(l string) bool {
+		return l == ""
+	}); ok {
+		return code, true
+	}
+	trimmed := strings.TrimSpace(reply)
+	if strings.Contains(trimmed, "export const Main") || strings.Contains(trimmed, "export function Main") {
+		return trimmed, true
+	}
+	return "", false
+}
+
+func pickBlock(blocks []fencedBlock, match func(lang string) bool) (string, bool) {
+	var first string
+	for _, b := range blocks {
+		if !match(b.lang) || b.code == "" {
+			continue
+		}
+		if strings.Contains(b.code, "Main") && strings.Contains(b.code, "DURATION_SECONDS") {
+			return b.code, true
+		}
+		if first == "" {
+			first = b.code
+		}
+	}
+	if first != "" {
+		return first, true
+	}
+	return "", false
+}
+
+// askClaude 优先让 Claude 驱动改代码；不可用或失败时回退到 TextRun 直接改写 src/Main.tsx。
 func (r *Remotion) askClaude(ctx context.Context, dir, prompt string) error {
-	task := &core.Task{Kind: core.KindAnimation, Engine: "remotion", ProjectDir: dir, Prompt: prompt, Source: "media", CreatedAt: time.Now()}
-	_, err := r.Claude.Run(ctx, task, core.Target{Lane: core.LaneClaudeSub, Provider: "claude", Model: "sonnet"}, nil)
+	var claudeErr error
+	if r.Claude != nil {
+		task := &core.Task{Kind: core.KindAnimation, Engine: "remotion", ProjectDir: dir, Prompt: prompt, Source: "media", CreatedAt: time.Now()}
+		_, claudeErr = r.Claude.Run(ctx, task, core.Target{Lane: core.LaneClaudeSub, Provider: "claude", Model: "sonnet"}, nil)
+		if claudeErr == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return claudeErr
+		}
+	}
+	if r.TextRun == nil {
+		if claudeErr != nil {
+			return claudeErr
+		}
+		return &core.ErrProvider{Summary: "动画需要可用的代码模型：登录 Claude 或添加按量付费账号", Retryable: false}
+	}
+	err := r.askText(ctx, dir, prompt)
+	if err != nil && claudeErr != nil {
+		return &core.ErrProvider{
+			Summary:   "Claude 不可用，且回退文字模型失败：" + firstLine(err.Error()),
+			Raw:       fmt.Sprintf("claude: %v\ntext: %v", claudeErr, err),
+			Retryable: true,
+		}
+	}
 	return err
+}
+
+func (r *Remotion) askText(ctx context.Context, dir, instruction string) error {
+	mainPath := filepath.Join(dir, "src", "Main.tsx")
+	curBytes, err := os.ReadFile(mainPath)
+	if err != nil {
+		return &core.ErrProvider{Summary: "读取动画源码失败：" + mainPath, Raw: err.Error()}
+	}
+	reply, err := r.TextRun(ctx, textCodePrompt(string(curBytes), instruction))
+	if err != nil {
+		return err
+	}
+	code, ok := extractTSX(reply)
+	if !ok || strings.TrimSpace(code) == "" || !strings.Contains(code, "Main") || !strings.Contains(code, "DURATION_SECONDS") {
+		return &core.ErrProvider{Summary: "文字模型未返回有效的 src/Main.tsx（需包含 Main 与 DURATION_SECONDS）", Raw: firstLine(reply), Retryable: true}
+	}
+	if err := os.WriteFile(mainPath, []byte(code+"\n"), 0o644); err != nil {
+		return &core.ErrProvider{Summary: "写入动画源码失败：" + mainPath, Raw: err.Error()}
+	}
+	return nil
 }
 
 func (r *Remotion) npmInstall(ctx context.Context, dir string) error {

@@ -89,11 +89,20 @@ func TestCodexAndGemini(t *testing.T) {
 // 走兼容入口的宿主写进去的密钥要带宿主标记。
 func TestFacadeHostsUseTaggedKeys(t *testing.T) {
 	m, _ := setup(t)
-	if k := m.piProvider().APIKey; k != "imls-key.pi" {
-		t.Errorf("pi 的密钥：%s", k)
+	pi := m.piProvider()
+	if pi.APIKey != "imls-key.pi" {
+		t.Errorf("pi 的密钥：%s", pi.APIKey)
 	}
-	if k, _ := m.openclawProvider()["apiKey"].(string); k != "imls-key.openclaw" {
+	if len(pi.Models) == 0 || !pi.Models[0].Reasoning {
+		t.Errorf("pi 模型应开启 reasoning：%+v", pi.Models)
+	}
+	oc := m.openclawProvider()
+	if k, _ := oc["apiKey"].(string); k != "imls-key.openclaw" {
 		t.Errorf("openclaw 的密钥：%s", k)
+	}
+	ocModels, _ := oc["models"].([]map[string]any)
+	if len(ocModels) == 0 || ocModels[0]["reasoning"] != true {
+		t.Errorf("openclaw 模型应开启 reasoning：%+v", ocModels)
 	}
 	if s := m.dshSnippet(); !strings.Contains(s, "imls-key.deepseek_harness") {
 		t.Errorf("dsh 片段里的密钥：%s", s)

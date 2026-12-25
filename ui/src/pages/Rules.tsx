@@ -202,7 +202,7 @@ function TaskTable({ rules, suggestions, onSave, onSuggestion, adding, setAdding
             const target = targetOf(r);
             const media = r.kind === 'image' || r.kind === 'video';
             return (
-              <tr key={r.task_type} className={s || r.suggest ? 'hi' : ''}>
+              <tr key={r.task_type} className={s || r.suggest ? 'hi' : ''} style={r.disabled ? { opacity: 0.5 } : undefined}>
                 <td>{r.name ?? r.task_type} {(s || r.suggest) && <span className="chip c-warn">建议调高</span>}</td>
                 <td className="muted" style={{ whiteSpace: 'normal' }}>{r.how}</td>
                 <td>
@@ -221,7 +221,12 @@ function TaskTable({ rules, suggestions, onSave, onSuggestion, adding, setAdding
                 </td>
                 )}
                 <td className="right">{num(r.count_7d)}</td>
-                <td className="right">{!r.builtin && <button className="btn link muted" onClick={() => remove(r.task_type)}>删除</button>}</td>
+                <td className="right">
+                  <span className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap', gap: 6 }}>
+                    {!r.builtin && <button className="btn link muted" onClick={() => remove(r.task_type)}>删除</button>}
+                    <Toggle on={!r.disabled} onChange={(v) => setRow(r.task_type, { disabled: !v })} />
+                  </span>
+                </td>
               </tr>
             );
           })}

@@ -117,7 +117,7 @@ type SubLane struct {
 	Models   map[string]string `yaml:"models" json:"models"` // tier -> model
 	ImageGen bool              `yaml:"image_gen,omitempty" json:"image_gen,omitempty"`
 	Plan     string            `yaml:"plan,omitempty" json:"plan,omitempty"`     // 手填的套餐名，命令行读不到时用
-	Effort   string            `yaml:"effort,omitempty" json:"effort,omitempty"` // 思考强度：low medium high；空表示跟着服务自己的默认
+	Effort   string            `yaml:"effort,omitempty" json:"effort,omitempty"` // 思考强度：none low medium high xhigh max；空表示跟着服务自己的默认
 }
 
 // APIAccount 是一个按量付费账号。密钥不在这里，在钥匙串里，键名为 account id。
@@ -138,16 +138,33 @@ type APIAccount struct {
 	Icon string `yaml:"icon,omitempty" json:"icon,omitempty"`
 	// Discovered 是自定义服务从 /models 拉到的型号，档位从这里选；重新验证时整表换新
 	Discovered []DiscoveredModel `yaml:"discovered,omitempty" json:"discovered,omitempty"`
-	// Effort 是思考强度：low medium high；空表示不传，跟着服务自己的默认。只对支持的服务生效
+	// Effort 是思考强度：none low medium high xhigh max；空表示不传，跟着服务自己的默认。只对支持的服务生效
 	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
 }
 
 // EffortProviders 是能设思考强度的按量付费服务。其余的要么不认这个参数，要么写法各不相同，先不给选；
 // 订阅里 Claude 和 ChatGPT 都能设（官方命令行的 --effort、model_reasoning_effort）
-var EffortProviders = map[string]bool{"openrouter": true, "302ai": true, "custom": true}
+var EffortProviders = map[string]bool{"openrouter": true, "302ai": true, "custom": true, "winwork": true}
 
-// Efforts 是思考强度能选的值，从轻到重；空串表示默认。
-var Efforts = []string{"low", "medium", "high"}
+// Efforts 是思考强度能选的值，从关到重；空串表示默认。
+var Efforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
+
+// NormalizeEffort 把应用端传入的推理强度归一化为 Efforts 中的标准值；无法识别返回空串。
+func NormalizeEffort(raw string) string {
+	switch e := strings.ToLower(strings.TrimSpace(raw)); e {
+	case "off", "disabled":
+		return "none"
+	case "minimal":
+		return "low"
+	default:
+		for _, x := range Efforts {
+			if x == e {
+				return e
+			}
+		}
+		return ""
+	}
+}
 
 // ValidEffort 判断思考强度的取值是否合法；空串合法（默认）。
 func ValidEffort(e string) bool {
@@ -241,6 +258,7 @@ type TaskType struct {
 	MediaTier string   `yaml:"media_tier,omitempty" json:"media_tier,omitempty"`
 	Prefer    []string `yaml:"prefer,omitempty" json:"prefer,omitempty"` // 渠道顺序：api claude_sub codex_sub
 	Order     int      `yaml:"order" json:"order"`
+	Disabled  bool     `yaml:"disabled,omitempty" json:"disabled,omitempty"` // 关闭后不参与对话自动路由；不影响 MCP 显式调用
 }
 
 // Routing 是路由规则。

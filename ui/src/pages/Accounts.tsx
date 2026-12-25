@@ -21,7 +21,15 @@ const API_PROVIDERS = [
   { id: 'custom', label: '自定义服务', url: '' }, // 任何 OpenAI 兼容地址，型号从服务拉
 ];
 
-const EFFORTS: { id: Effort; label: string }[] = [{ id: '', label: '默认' }, { id: 'low', label: '轻度' }, { id: 'medium', label: '中度' }, { id: 'high', label: '深度' }];
+const EFFORTS: { id: Effort; label: string }[] = [
+  { id: '', label: '默认' },
+  { id: 'none', label: '关闭' },
+  { id: 'low', label: '轻度' },
+  { id: 'medium', label: '中度' },
+  { id: 'high', label: '深度' },
+  { id: 'xhigh', label: '极深' },
+  { id: 'max', label: '最高' },
+];
 const effortLabel = (e?: Effort) => (EFFORTS.find((x) => x.id === (e ?? '')) ?? EFFORTS[0]).label;
 
 const STATUS: Record<Account['status'], { dot: 'ok' | 'warn' | 'no' | 'err'; text: (a: Account) => string }> = {

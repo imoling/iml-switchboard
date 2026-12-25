@@ -26,10 +26,15 @@ func randomKey() string {
 // 2：加排除词，新增疑难问题、写代码、排查小问题、解释与比较四类（金标准确率 66.7% → 见 golden_test）。
 // 3：新增写作、自动化、记忆整理三类，Codex 的定时任务和写文档的会话不再整条记成「未归类」。
 // 7：去掉「动画」：对话里提到动画、动效、转场不再转去渲染动效视频，照常交给文字模型；要动效视频就点名调 make_animation。
-const RulesVersion = 7
+// 8：媒体排除词补上三维建模、视频脚本与剪辑工具词，避免「用 Blender 建模生成视频」等任务被误派到文生视频。
+const RulesVersion = 8
 
-// mediaTechWords 出现时，说的是做软件里的图片、视频，不是要生成一张。
-var mediaTechWords = []string{"接口", "上传", "组件", "报错", "bug", "前端", "后端", "加载", "渲染", "压缩"}
+// mediaTechWords 出现时，说的是做软件里的图片、视频，或用建模/脚本工具制作，不是直接调文生图/文生视频模型。
+var mediaTechWords = []string{
+	"接口", "上传", "组件", "报错", "bug", "前端", "后端", "加载", "渲染", "压缩",
+	"blender", "建模", "ffmpeg", "manim", "remotion", "three.js", "threejs",
+	"unity", "unreal", "maya", "c4d", "houdini", "脚本", "python", "代码",
+}
 
 // imageTextWords 是「图」修饰文字的说法：「漫画的文案」「海报文案」「漫画脚本」要的是字，不是图。
 // 不能直接排除「文案」：「根据这个文案生成一张漫画图」仍是出图。

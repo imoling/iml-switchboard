@@ -138,6 +138,17 @@ func isBatch(bin string) bool {
 	return strings.HasSuffix(b, ".cmd") || strings.HasSuffix(b, ".bat")
 }
 
+func claudeEffort(effort string) string {
+	switch effort {
+	case "", "none":
+		return ""
+	case "xhigh":
+		return "max"
+	default:
+		return effort
+	}
+}
+
 // BuildArgs 生成 claude 的命令行参数（导出以便测试断言）。
 func (d *ClaudeDriver) BuildArgs(task *core.Task, target core.Target) []string {
 	return d.buildArgs(task, target, false)
@@ -163,8 +174,8 @@ func (d *ClaudeDriver) buildArgs(task *core.Task, target core.Target, inlineSyst
 		// 不加载用户配置里的 MCP 服务器：里面有 Switchboard 自己，加载了既慢又可能绕回来调用自己
 		"--strict-mcp-config",
 	}
-	if target.Effort != "" {
-		args = append(args, "--effort", target.Effort)
+	if e := claudeEffort(target.Effort); e != "" {
+		args = append(args, "--effort", e)
 	}
 	if needsWrite(task) {
 		if task.System != "" && !inlineSystem {

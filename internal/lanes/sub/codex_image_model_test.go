@@ -48,23 +48,29 @@ func TestCodexImageAttachesRefs(t *testing.T) {
 	}
 }
 
-// 思考强度：claude 传 --effort，codex 传 model_reasoning_effort；没设都不传，出图也不传
+// 思考强度：claude 传 --effort（none 不传、xhigh 映射 max），codex 传 model_reasoning_effort（max 映射 xhigh）；出图不传
 func TestSubEffortArgs(t *testing.T) {
 	cd := &ClaudeDriver{}
 	txt := &core.Task{Kind: core.KindText, Prompt: "你好"}
-	if args := cd.buildArgs(txt, core.Target{Model: "sonnet"}, false); slices.Contains(args, "--effort") {
-		t.Fatalf("没设时不该传 --effort：%v", args)
+	for _, e := range []string{"", "none"} {
+		if args := cd.buildArgs(txt, core.Target{Model: "sonnet", Effort: e}, false); slices.Contains(args, "--effort") {
+			t.Fatalf("claude effort=%q 时不该传 --effort：%v", e, args)
+		}
 	}
-	args := cd.buildArgs(txt, core.Target{Model: "sonnet", Effort: "low"}, false)
-	if i := slices.Index(args, "--effort"); i < 0 || args[i+1] != "low" {
-		t.Fatalf("claude 应带 --effort low：%v", args)
+	for in, want := range map[string]string{"low": "low", "medium": "medium", "high": "high", "xhigh": "max", "max": "max"} {
+		args := cd.buildArgs(txt, core.Target{Model: "sonnet", Effort: in}, false)
+		if i := slices.Index(args, "--effort"); i < 0 || args[i+1] != want {
+			t.Fatalf("claude effort=%q 应传 --effort %s：%v", in, want, args)
+		}
 	}
 	d := NewCodexDriver()
-	args, _ = d.BuildArgs(txt, core.Target{Lane: core.LaneCodexSub, Model: "gpt-5.6-terra", Effort: "high"})
-	if !slices.Contains(args, `model_reasoning_effort="high"`) || args[len(args)-1] != "-" {
-		t.Fatalf("codex 应带 model_reasoning_effort：%v", args)
+	for in, want := range map[string]string{"none": "none", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh"} {
+		args, _ := d.BuildArgs(txt, core.Target{Lane: core.LaneCodexSub, Model: "gpt-5.6-terra", Effort: in})
+		if !slices.Contains(args, `model_reasoning_effort="`+want+`"`) || args[len(args)-1] != "-" {
+			t.Fatalf("codex effort=%q 应带 model_reasoning_effort=%q：%v", in, want, args)
+		}
 	}
-	args, _ = d.BuildArgs(&core.Task{Kind: core.KindImage, Prompt: "画只猫"}, core.Target{Lane: core.LaneCodexSub, Model: CodexImageModel, Effort: "high"})
+	args, _ := d.BuildArgs(&core.Task{Kind: core.KindImage, Prompt: "画只猫"}, core.Target{Lane: core.LaneCodexSub, Model: CodexImageModel, Effort: "high"})
 	if strings.Contains(strings.Join(args, " "), "reasoning") {
 		t.Fatalf("出图不该带思考强度：%v", args)
 	}

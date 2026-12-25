@@ -176,9 +176,44 @@ func TestMergeRulesDropsAnimationRow(t *testing.T) {
 }
 
 func TestValidEffort(t *testing.T) {
-	for e, want := range map[string]bool{"": true, "low": true, "medium": true, "high": true, "max": false, "低": false} {
+	for e, want := range map[string]bool{
+		"":        true,
+		"none":    true,
+		"low":     true,
+		"medium":  true,
+		"high":    true,
+		"xhigh":   true,
+		"max":     true,
+		"off":     false,
+		"minimal": false,
+		"低":       false,
+		"ultra":   false,
+	} {
 		if ValidEffort(e) != want {
 			t.Errorf("ValidEffort(%q) 应为 %v", e, want)
+		}
+	}
+}
+
+func TestNormalizeEffort(t *testing.T) {
+	for raw, want := range map[string]string{
+		"":           "",
+		"   ":        "",
+		"none":       "none",
+		" OFF ":      "none",
+		"Disabled":   "none",
+		"minimal":    "low",
+		" MINIMAL\n": "low",
+		"low":        "low",
+		"Medium":     "medium",
+		"HIGH":       "high",
+		"xhigh":      "xhigh",
+		"MAX":        "max",
+		"unknown":    "",
+		"低":          "",
+	} {
+		if got := NormalizeEffort(raw); got != want {
+			t.Errorf("NormalizeEffort(%q) = %q，想要 %q", raw, got, want)
 		}
 	}
 }

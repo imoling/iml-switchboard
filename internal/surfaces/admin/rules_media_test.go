@@ -155,3 +155,53 @@ func TestHostMediaOrderAndDisabledTool(t *testing.T) {
 		t.Fatalf("停用后的应用应被拒绝：%v", err)
 	}
 }
+
+func TestPutRulesToggleDisabled(t *testing.T) {
+	ts, r := newServer(t)
+	_, m, _ := do(t, ts, "GET", "/api/rules", nil)
+	rows := m["task_table"].([]any)
+	found := false
+	for _, x := range rows {
+		row := x.(map[string]any)
+		if row["task_type"] == "video" {
+			row["disabled"] = true
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("默认规则表里应有 video 行")
+	}
+	if code, body, _ := do(t, ts, "PUT", "/api/rules", map[string]any{"task_table": rows}); code != 200 {
+		t.Fatalf("保存 disabled=true 失败：%d %v", code, body)
+	}
+	videoDisabled := func() (cfgVal, apiVal bool) {
+		for _, row := range r.Config().Get().Routing.TaskTable {
+			if row.Type == "video" {
+				cfgVal = row.Disabled
+			}
+		}
+		_, resp, _ := do(t, ts, "GET", "/api/rules", nil)
+		for _, x := range resp["task_table"].([]any) {
+			row := x.(map[string]any)
+			if row["task_type"] == "video" {
+				apiVal, _ = row["disabled"].(bool)
+			}
+		}
+		return cfgVal, apiVal
+	}
+	if cfgVal, apiVal := videoDisabled(); !cfgVal || !apiVal {
+		t.Fatalf("disabled=true 未生效：config=%v api=%v", cfgVal, apiVal)
+	}
+	for _, x := range rows {
+		row := x.(map[string]any)
+		if row["task_type"] == "video" {
+			row["disabled"] = false
+		}
+	}
+	if code, body, _ := do(t, ts, "PUT", "/api/rules", map[string]any{"task_table": rows}); code != 200 {
+		t.Fatalf("保存 disabled=false 失败：%d %v", code, body)
+	}
+	if cfgVal, apiVal := videoDisabled(); cfgVal || apiVal {
+		t.Fatalf("disabled=false 未生效：config=%v api=%v", cfgVal, apiVal)
+	}
+}

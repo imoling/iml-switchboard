@@ -18,6 +18,7 @@ type Lane = 'claude_sub' | 'codex_sub' | 'agy_sub' | 'api' | 'media';
 type Kind = 'text' | 'image' | 'video' | 'animation';
 type Mode = 'save' | 'balanced' | 'quality';         // 省钱 均衡 质量
 type Theme = 'standard' | 'dianjiang' | 'academy' | 'harem' | 'seaking';
+type Effort = '' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'; // 思考强度；空表示跟随服务默认
 
 interface Call {
   id: string; ts: string; source: 'mcp' | 'facade' | 'cli' | 'quick' | 'redo';
@@ -57,6 +58,7 @@ interface Account { id: string; kind: 'subscription' | 'api'; provider: string; 
   month_cost_usd?: number; month_cost_native?: number; currency?: string;
   quota?: { window: string; pct: number; resets_at?: string }[];
   tiers?: Record<string, string>;     // 该账号在各档位用哪个模型
+  effort?: Effort; effort_ok?: boolean; // 思考强度；空表示服务默认。按量付费支持 openrouter、302ai、custom、winwork
   models: string[]; needs_proxy?: boolean; enabled: boolean; install_hint?: string }
 ```
 
@@ -73,8 +75,8 @@ interface Account { id: string; kind: 'subscription' | 'api'; provider: string; 
 | GET /api/calls/{id} | 详情 | | `Call` |
 | POST /api/calls/{id}/escalate | 标记「判低了」 | | `{ok, escalations_for_task}` |
 | POST /api/calls/{id}/redo | 重做 | `{tier?: Tier, model?: string}` | `Call`（文本同步返回；媒体返回带 job_id） |
-| GET /api/rules | 规则；`tiers` 是全局的档位候选表，低中高各一张：`picks` 里 `on` 为真的按顺序是现在生效的，其余是这一档可选的，`inherited` 是不手排时的顺序 | | `{task_table[], explicit[], context_rules[], classifier, tiers:{low|mid|high:{custom, picks:[{id,lane,account_id,model,name,group,icon,on,note}], inherited:[id]}}}` |
-| PUT /api/rules | 保存规则；`tier_picks` 按档给候选标识表（订阅是渠道名，按量付费是 `api:账号:型号`），只认这一档现有的条目，空数组回到内置排法 | 同上 + `tier_picks?:{low|mid|high:[id]}` | 同上 |
+| GET /api/rules | 规则；`task_table[].disabled` 表示该行是否关闭（关闭后仅停用对话自动触发，不影响 MCP 工具显式调用）；`tiers` 是全局的档位候选表，低中高各一张：`picks` 里 `on` 为真的按顺序是现在生效的，其余是这一档可选的，`inherited` 是不手排时的顺序 | | `{task_table[{task_type,name,how,tier,kind,media_tier,lanes,prefer,order,count_7d,escalations_7d,builtin,disabled}], explicit[], context_rules[], classifier, tiers:{low\|mid\|high:{custom, picks:[{id,lane,account_id,model,name,group,icon,on,note}], inherited:[id]}}}` |
+| PUT /api/rules | 保存规则；可通过 `task_table[].disabled` 启停某条规则行（关闭后仅停用对话自动触发，不影响 MCP 显式调用）；`tier_picks` 按档给候选标识表（订阅是渠道名，按量付费是 `api:账号:型号`），只认这一档现有的条目，空数组回到内置排法 | 同上 + `tier_picks?:{low\|mid\|high:[id]}` | 同上 |
 | POST /api/rules/try | 试一句 | `{prompt, has_tools?, est_tokens?, session_id?}` | `Decision` |
 | GET /api/rules/suggestions | 调整建议 | | `[{task_type, escalations, from_tier, to_tier, weekly_delta_usd}]` |
 | POST /api/rules/suggestions/{task_type} | 采纳 / 忽略 | `{action:'accept'\|'ignore'}` | rules |
@@ -82,7 +84,7 @@ interface Account { id: string; kind: 'subscription' | 'api'; provider: string; 
 | POST /api/rules/import | 导入 YAML | text/yaml | rules |
 | GET /api/accounts | 模型与账号 | | `Account[]` |
 | POST /api/accounts | 添加按量付费账号 | `{provider, api_key, base_url?}` | `Account`（已验证） |
-| PUT /api/accounts/{id} | 启停 / 档位 | `{enabled?, tiers?}` | `Account` |
+| PUT /api/accounts/{id} | 启停 / 档位 / 思考强度 | `{enabled?, tiers?, effort?}` | `Account` |
 | DELETE /api/accounts/{id} | 删除 | | `{ok}` |
 | POST /api/accounts/{id}/verify | 重新验证 | | `Account` |
 | POST /api/accounts/detect | 重新检测本机 CLI | | `Account[]` |
@@ -130,6 +132,8 @@ interface Evaluation { id: string; status: 'running'|'done'|'failed'; started_at
 - `POST /v1/chat/completions`，支持 `stream: true`。请求里带 `tools` 且 `model=router-sub` 时返回 400，提示改用 `router-auto`。
 - `POST /v1/images/generations` → `{data:[{b64_json, revised_prompt?}]}`，`size`、`quality` 映射到媒体档位。
 - 响应头 `X-IMLS-Call-Id`、`X-IMLS-Model`。
+- 推理强度透传：门面接口解析应用端传入的推理强度（`/v1/chat/completions` 优先 `reasoning_effort`，其次 `reasoning.effort`；`/v1/responses` 取 `reasoning.effort`；`/v1/messages` 优先 `output_config.effort`，其次 `thinking.type` / `thinking.budget_tokens` 映射），归一化为 `none` / `low` / `medium` / `high` / `xhigh` / `max`（`off` / `disabled` → `none`，`minimal` → `low`）。应用端显式传入时优先于模型服务账号的静态 `effort` 设置；未传时回退到服务设置。判档、判官等内部小调用不继承请求级推理强度。
+- 渠道适配：`custom` / `302ai` 原样传 `reasoning_effort`；`winwork` 写 `reasoning_effort` 并将 `xhigh` / `max` 向下夹逼为 `high`；`openrouter` 写 `reasoning.effort` 并将 `max` 映射为 `xhigh`；Claude 订阅传 `--effort`（`none` 不传、`xhigh` → `max`）；Codex 订阅传 `-c model_reasoning_effort=...`（`max` → `xhigh`）。
 
 ## MCP 工具（`imls mcp`）
 

@@ -39,6 +39,8 @@ type Options struct {
 	Codex core.Driver
 	// Claude 是 Claude 订阅驱动，用于动画写代码。
 	Claude core.Driver
+	// TextRun 是 Claude 订阅不可用时的回退文字模型回调，用于动画写代码。
+	TextRun func(ctx context.Context, prompt string) (string, error)
 	// Client 是 HTTP 客户端。
 	Client *http.Client
 	// AnimRoot 是动画工程根目录；空串用 ~/Library/Application Support/Switchboard/animations。
@@ -92,7 +94,7 @@ func New(opt Options) *MediaDriver {
 		opt.OutDir = DefaultOutDir
 	}
 	d := &MediaDriver{opt: opt, waiters: map[string]chan struct{}{}, active: map[string]*activeJob{}}
-	d.remotion = &Remotion{Claude: opt.Claude, Root: opt.AnimRoot, Exec: opt.Exec, Now: opt.Now}
+	d.remotion = &Remotion{Claude: opt.Claude, TextRun: opt.TextRun, Root: opt.AnimRoot, Exec: opt.Exec, Now: opt.Now}
 	return d
 }
 
@@ -560,7 +562,7 @@ func (d *MediaDriver) Health(ctx context.Context) core.Health {
 	for name := range d.opt.ImageProviders {
 		avail = append(avail, name)
 	}
-	if d.opt.Claude != nil {
+	if d.opt.Claude != nil || d.opt.TextRun != nil {
 		if err := d.remotion.Precheck(); err == nil {
 			avail = append(avail, "remotion 动画")
 		}

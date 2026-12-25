@@ -231,11 +231,20 @@ func (r *chatRequest) setEffort(provider, effort string) {
 	if effort == "" || !config.EffortProviders[provider] {
 		return
 	}
-	if provider == "openrouter" {
+	switch provider {
+	case "openrouter":
+		if effort == "max" {
+			effort = "xhigh"
+		}
 		r.Reasoning = &reasoningParams{Effort: effort}
-		return
+	case "winwork":
+		if effort == "xhigh" || effort == "max" {
+			effort = "high"
+		}
+		r.ReasoningEffort = effort
+	default:
+		r.ReasoningEffort = effort
 	}
-	r.ReasoningEffort = effort
 }
 
 // rejectsEffort 判断上游是不是因为思考强度参数拒了这次请求（这个型号不支持）。

@@ -152,9 +152,13 @@ func (m *Manager) writeCodexCatalog() error {
 		r["slug"], r["display_name"], r["description"] = c.slug, c.name, c.name
 		r["visibility"], r["priority"] = "list", i
 		r["upgrade"], r["availability_nux"] = nil, nil
-		// 门面不转思考强度，只留一档，菜单里就不会有选了也没用的项
 		r["default_reasoning_level"] = "medium"
-		r["supported_reasoning_levels"] = []any{map[string]any{"effort": "medium", "description": "由 Switchboard 决定"}}
+		r["supported_reasoning_levels"] = []any{
+			map[string]any{"effort": "low", "description": "轻度思考"},
+			map[string]any{"effort": "medium", "description": "中度思考"},
+			map[string]any{"effort": "high", "description": "深度思考"},
+			map[string]any{"effort": "xhigh", "description": "极深思考"},
+		}
 		if c.context > 0 {
 			r["context_window"], r["max_context_window"] = c.context, c.context
 		}

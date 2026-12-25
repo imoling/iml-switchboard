@@ -25,7 +25,7 @@ const META: Record<string, HostMeta> = {
   pi: { name: 'pi', note: '型号在模型列表里定；下次启动生效' },
   deepseek_harness: { name: 'DeepSeek Harness', note: '在它的模型列表里选 Switchboard' },
   openclaw: { name: 'OpenClaw', note: '下次启动网关生效' },
-  hermes: { name: 'Hermes Agent', note: '派活工具和生图写进它的配置；要让它整个用 Switchboard 的模型，打开下面的接管' },
+  hermes: { name: 'Hermes Agent', note: '在它的模型列表里选 Switchboard；每个 profile 都接，重启生效' },
   workbuddy: { name: 'WorkBuddy', note: '型号出现在它的自定义模型里；重开生效' },
   winwork: { name: 'WinWork', note: '下次新建会话生效' },
 };
@@ -37,7 +37,7 @@ const TAKEOVER_DESC: Partial<Record<IntegrationId, string>> = {
   claude_code: '对话改走按量付费，订阅暂停',
   codex: '对话改走按量付费；彻底重启 Codex 生效',
   claude_desktop: '对话改走按量付费，订阅暂停；完全退出后重开生效',
-  hermes: '主模型改走按量付费，型号 router-auto；重启 Hermes 生效',
+  hermes: '每个 profile 的主模型都换成 Switchboard；重启生效',
 };
 
 /** 订阅只能由官方命令行消耗，跑不了应用自己的工具：派活和纯对话用得上，带工具的回合和接管走按量付费 */
@@ -49,7 +49,7 @@ const SUB_USE: Record<string, string> = {
 const SUB_RULE = '订阅只接不带工具的请求：派活工具和纯对话能用，带工具的智能体回合和接管走按量付费';
 
 /** 带型号表的应用；Codex 只在接管时有菜单 */
-const MODEL_LIST_HOSTS = new Set<IntegrationId>(['codex', 'workbuddy', 'pi', 'deepseek_harness', 'openclaw']);
+const MODEL_LIST_HOSTS = new Set<IntegrationId>(['codex', 'workbuddy', 'pi', 'deepseek_harness', 'openclaw', 'hermes']);
 
 const inUse = (it: Integration) => !it.disabled && (it.status === 'connected' || !!it.options?.takeover || !!it.custom || (it.status === 'manual' && (it.calls_7d ?? 0) > 0));
 const installed = (it: Integration) => it.available !== false;

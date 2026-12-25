@@ -3,12 +3,104 @@ package media
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/imoling/iml-switchboard/internal/core"
 	"github.com/imoling/iml-switchboard/internal/lanes/api"
 )
+
+var arkRatioCandidates = []struct {
+	label string
+	val   float64
+}{
+	{"21:9", 21.0 / 9.0},
+	{"16:9", 16.0 / 9.0},
+	{"4:3", 4.0 / 3.0},
+	{"1:1", 1.0},
+	{"3:4", 3.0 / 4.0},
+	{"9:16", 9.0 / 16.0},
+}
+
+// arkRatio 把尺寸规范化为火山方舟支持的 ratio 枚举；i2v / flf2v 模式下非空尺寸统一用 adaptive。
+func arkRatio(size string, hasFrame bool) string {
+	s := strings.ToLower(strings.TrimSpace(size))
+	if s == "" {
+		return ""
+	}
+	if hasFrame {
+		return "adaptive"
+	}
+	switch s {
+	case "adaptive", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9":
+		return s
+	}
+	parts := strings.FieldsFunc(s, func(r rune) bool {
+		return r == 'x' || r == '*' || r == '×'
+	})
+	if len(parts) != 2 {
+		return ""
+	}
+	w, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return ""
+	}
+	r := float64(w) / float64(h)
+	best := arkRatioCandidates[0].label
+	bestDiff := math.Abs(math.Log(r / arkRatioCandidates[0].val))
+	for _, c := range arkRatioCandidates[1:] {
+		if d := math.Abs(math.Log(r / c.val)); d < bestDiff {
+			best = c.label
+			bestDiff = d
+		}
+	}
+	return best
+}
+
+// rejectsArkRatio 判断上游是不是因为 ratio 参数返回 400 InvalidParameter。
+func rejectsArkRatio(err error) bool {
+	if err == nil {
+		return false
+	}
+	var text string
+	var pe *core.ErrProvider
+	if errors.As(err, &pe) {
+		text = pe.Summary + " " + pe.Raw
+	} else {
+		text = err.Error()
+	}
+	lower := strings.ToLower(text)
+	if !containsWord(lower, "ratio") {
+		return false
+	}
+	return strings.Contains(lower, "400") || strings.Contains(lower, "invalidparameter")
+}
+
+// containsWord 判断 word 是否作为独立单词出现在 s 中，避免把 "duration" 误判成 "ratio"。
+func containsWord(s, word string) bool {
+	isWordChar := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+	}
+	for start := 0; start <= len(s)-len(word); {
+		idx := strings.Index(s[start:], word)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		end := pos + len(word)
+		leftOK := pos == 0 || !isWordChar(s[pos-1])
+		rightOK := end == len(s) || !isWordChar(s[end])
+		if leftOK && rightOK {
+			return true
+		}
+		start = pos + 1
+	}
+	return false
+}
 
 // ArkVideo 通过火山方舟 /contents/generations/tasks 生成视频（doubao-seedance-2-0-fast-260128 等）。
 //
@@ -71,12 +163,26 @@ func (p *ArkVideo) Submit(ctx context.Context, req VideoRequest) (string, error)
 	if req.Seconds > 0 {
 		body["duration"] = req.Seconds
 	}
-	if req.Size != "" {
-		body["ratio"] = req.Size
+	hasFrame := req.LastImagePath != "" || len(refs) == 1
+	if ratio := arkRatio(req.Size, hasFrame); ratio != "" {
+		body["ratio"] = ratio
 	}
-	raw, err := doJSON(ctx, p.Client, p.Name(), http.MethodPost, joinURL(p.base(), "/contents/generations/tasks"), headers, body)
-	if err != nil {
-		return "", err
+	url := joinURL(p.base(), "/contents/generations/tasks")
+	var raw []byte
+	for {
+		raw, err = doJSON(ctx, p.Client, p.Name(), http.MethodPost, url, headers, body)
+		if err == nil {
+			break
+		}
+		cur, hasRatio := body["ratio"].(string)
+		if !hasRatio || !rejectsArkRatio(err) {
+			return "", err
+		}
+		if cur != "adaptive" {
+			body["ratio"] = "adaptive"
+		} else {
+			delete(body, "ratio")
+		}
 	}
 	var r struct {
 		ID    string `json:"id"`

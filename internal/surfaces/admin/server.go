@@ -646,7 +646,7 @@ func (s *Server) rulesBody(cfg *config.Config) map[string]any {
 	for _, t := range cfg.Routing.TaskTable {
 		st := byType[t.Type]
 		rows = append(rows, map[string]any{"task_type": t.Type, "name": t.Name, "how": t.Hint, "tier": t.Tier, "kind": t.Kind, "media_tier": t.MediaTier,
-			"lanes": laneGroups(t.Prefer), "prefer": t.Prefer, "order": t.Order, "count_7d": st.Total, "escalations_7d": st.Escalations, "builtin": defaults[t.Type]})
+			"lanes": laneGroups(t.Prefer), "prefer": t.Prefer, "order": t.Order, "count_7d": st.Total, "escalations_7d": st.Escalations, "builtin": defaults[t.Type], "disabled": t.Disabled})
 	}
 	explicit := []map[string]any{}
 	for _, e := range cfg.Routing.Explicit {
@@ -993,6 +993,7 @@ type uiTaskRow struct {
 	Lanes     []string `json:"lanes"`
 	Kind      string   `json:"kind"`       // 空是文字；image video 交给画师、影师。只有用户新建的行能改
 	MediaTier string   `json:"media_tier"` // 媒体行用哪一档：cheap default best
+	Disabled  bool     `json:"disabled"`   // 关闭后不参与对话自动路由，不影响 MCP 显式调用
 }
 
 type uiExplicit struct {
@@ -1150,6 +1151,7 @@ func (s *Server) putRules(w http.ResponseWriter, r *http.Request) (any, error) {
 				if len(row.Lanes) > 0 {
 					t.Prefer = preferFromLanes(row.Lanes, t.Prefer)
 				}
+				t.Disabled = row.Disabled
 				table = append(table, t)
 			}
 			c.Routing.TaskTable = table
@@ -1478,7 +1480,7 @@ type accountView struct {
 	NeedsProxy      bool                `json:"needs_proxy,omitempty"`
 	Enabled         bool                `json:"enabled"`
 	InstallHint     string              `json:"install_hint,omitempty"`
-	Effort          string              `json:"effort,omitempty"`    // 思考强度：low medium high；空表示服务默认
+	Effort          string              `json:"effort,omitempty"`    // 思考强度：none low medium high xhigh max；空表示服务默认
 	EffortOK        bool                `json:"effort_ok,omitempty"` // 这个服务能设思考强度
 }
 
@@ -1803,13 +1805,13 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) (any, err
 		APIKey    *string           `json:"api_key"`    // 按量付费：换密钥；先验证再存
 		BaseURL   *string           `json:"base_url"`   // 按量付费：换接口地址（自定义服务、OpenRouter）
 		Label     *string           `json:"label"`      // 按量付费：改名字
-		Effort    *string           `json:"effort"`     // 思考强度：low medium high，空串表示服务默认
+		Effort    *string           `json:"effort"`     // 思考强度：none low medium high xhigh max，空串表示服务默认
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
 	if in.Effort != nil && !config.ValidEffort(*in.Effort) {
-		return nil, errors.New("思考强度只能是 low、medium、high 或留空")
+		return nil, errors.New("思考强度只能是 none、low、medium、high、xhigh、max 或留空")
 	}
 	// 换密钥或地址：先用新值去验证，过了才落盘；自定义服务顺便把型号列表换新
 	var discovered []config.DiscoveredModel

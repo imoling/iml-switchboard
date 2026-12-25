@@ -782,3 +782,246 @@ func TestArkVideoReferenceAndFrames(t *testing.T) {
 		t.Fatalf("首尾帧应为 first_frame,last_frame，实际 %s", got)
 	}
 }
+
+func TestArkRatio(t *testing.T) {
+	cases := []struct {
+		size     string
+		hasFrame bool
+		want     string
+	}{
+		{"", false, ""},
+		{"", true, ""},
+		{"   ", true, ""},
+		{"16:9", false, "16:9"},
+		{"ADAPTIVE", false, "adaptive"},
+		{" 9:16 ", false, "9:16"},
+		{"1:1", false, "1:1"},
+		{"4:3", false, "4:3"},
+		{"3:4", false, "3:4"},
+		{"21:9", false, "21:9"},
+		{"1920x1080", false, "16:9"},
+		{"1280X720", false, "16:9"},
+		{"1080*1920", false, "9:16"},
+		{"720×1280", false, "9:16"},
+		{"1024x1024", false, "1:1"},
+		{"1440 x 1080", false, "4:3"},
+		{"1080x1440", false, "3:4"},
+		{"2560x1080", false, "21:9"},
+		{"1920x1080", true, "adaptive"},
+		{"16:9", true, "adaptive"},
+		{"2K", false, ""},
+		{"16:10", false, ""},
+		{"0x1080", false, ""},
+		{"bad", false, ""},
+		{"1920x1080x2", false, ""},
+	}
+	for _, c := range cases {
+		if got := arkRatio(c.size, c.hasFrame); got != c.want {
+			t.Errorf("arkRatio(%q, %v) = %q，期望 %q", c.size, c.hasFrame, got, c.want)
+		}
+	}
+}
+
+func TestRejectsArkRatio(t *testing.T) {
+	if rejectsArkRatio(nil) {
+		t.Fatal("nil 不应命中")
+	}
+	if !rejectsArkRatio(&core.ErrProvider{Summary: "ark 返回 400：bad", Raw: `HTTP 400: {"error":{"code":"InvalidParameter","message":"the parameter ratio is not valid"}}`}) {
+		t.Fatal("400 InvalidParameter ratio 应命中")
+	}
+	if !rejectsArkRatio(&core.ErrProvider{Summary: "invalidparameter ratio"}) {
+		t.Fatal("Summary 中包含 InvalidParameter 与 ratio 应命中")
+	}
+	if rejectsArkRatio(&core.ErrProvider{Summary: "ark 返回 400：bad", Raw: `HTTP 400: {"error":{"code":"InvalidParameter","message":"duration invalid"}}`}) {
+		t.Fatal("不含 ratio 不应命中")
+	}
+	if rejectsArkRatio(&core.ErrProvider{Summary: "ark 服务端出错", Raw: "HTTP 500: ratio internal error"}) {
+		t.Fatal("非 400/InvalidParameter 不应命中")
+	}
+}
+
+func TestArkVideoRatioAndFallback(t *testing.T) {
+	t.Run("i2v_and_flf2v_use_adaptive", func(t *testing.T) {
+		var bodies []map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var m map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&m)
+			bodies = append(bodies, m)
+			fmt.Fprint(w, `{"id":"cgt-ok"}`)
+		}))
+		defer srv.Close()
+		ark := &ArkVideo{Account: acct("a", "ark", srv.URL+"/api/v3"), Client: srv.Client()}
+		ctx := context.Background()
+
+		if _, err := ark.Submit(ctx, VideoRequest{Prompt: "i2v", Model: "m", Size: "1920x1080", Refs: []string{"https://example.com/1.png"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ark.Submit(ctx, VideoRequest{Prompt: "i2v-enum", Model: "m", Size: "16:9", Refs: []string{"https://example.com/1.png"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ark.Submit(ctx, VideoRequest{Prompt: "flf2v", Model: "m", Size: "1920x1080", Refs: []string{"https://example.com/1.png"}, LastImagePath: "https://example.com/2.png"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ark.Submit(ctx, VideoRequest{Prompt: "t2v", Model: "m", Size: "1920x1080"}); err != nil {
+			t.Fatal(err)
+		}
+		for i, want := range []string{"adaptive", "adaptive", "adaptive", "16:9"} {
+			if got := bodies[i]["ratio"]; got != want {
+				t.Errorf("请求 %d ratio = %v，期望 %s", i, got, want)
+			}
+		}
+	})
+
+	t.Run("fallback_adaptive_then_omit", func(t *testing.T) {
+		var seen []any
+		var hasKey []bool
+		rejectTimes := 2
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var m map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&m)
+			v, ok := m["ratio"]
+			seen = append(seen, v)
+			hasKey = append(hasKey, ok)
+			if len(seen) <= rejectTimes {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"error":{"code":"InvalidParameter","message":"the parameter ratio specified in the request is not valid"}}`)
+				return
+			}
+			fmt.Fprint(w, `{"id":"cgt-retry-ok"}`)
+		}))
+		defer srv.Close()
+		ark := &ArkVideo{Account: acct("a", "ark", srv.URL+"/api/v3"), Client: srv.Client()}
+		id, err := ark.Submit(context.Background(), VideoRequest{Prompt: "p", Model: "m", Size: "1920x1080"})
+		if err != nil || id != "cgt-retry-ok" {
+			t.Fatalf("重试应成功：id=%s err=%v", id, err)
+		}
+		if len(seen) != 3 || seen[0] != "16:9" || seen[1] != "adaptive" || hasKey[2] {
+			t.Fatalf("降级顺序不对：seen=%v hasKey=%v", seen, hasKey)
+		}
+
+		seen, hasKey, rejectTimes = nil, nil, 1
+		id, err = ark.Submit(context.Background(), VideoRequest{Prompt: "p", Model: "m", Size: "16:9", Refs: []string{"https://example.com/1.png"}})
+		if err != nil || id != "cgt-retry-ok" {
+			t.Fatalf("adaptive 降级去掉 ratio 应成功：id=%s err=%v", id, err)
+		}
+		if len(seen) != 2 || seen[0] != "adaptive" || hasKey[1] {
+			t.Fatalf("i2v 降级顺序不对：seen=%v hasKey=%v", seen, hasKey)
+		}
+	})
+}
+
+func TestExtractTSX(t *testing.T) {
+	valid := "export const DURATION_SECONDS = 5;\nexport const Main = () => null;"
+	cases := []struct {
+		name  string
+		reply string
+		want  string
+		ok    bool
+	}{
+		{"tsx_fence", "说明\n```tsx\n" + valid + "\n```\n", valid, true},
+		{"ts_fence", "```ts\n" + valid + "\n```", valid, true},
+		{"typescript_fence", "```typescript\n" + valid + "\n```", valid, true},
+		{"untagged_fence", "```\n" + valid + "\n```", valid, true},
+		{"prefer_tsx_over_untagged", "```\nnot tsx\n```\n```tsx\n" + valid + "\n```", valid, true},
+		{"raw_export_const", valid, valid, true},
+		{"raw_export_function", "export const DURATION_SECONDS = 5;\nexport function Main() { return null; }", "export const DURATION_SECONDS = 5;\nexport function Main() { return null; }", true},
+		{"plain_text_invalid", "我已修改完毕。", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := extractTSX(c.reply)
+			if ok != c.ok || got != c.want {
+				t.Errorf("extractTSX() = (%q, %v)，期望 (%q, %v)", got, ok, c.want, c.ok)
+			}
+		})
+	}
+}
+
+type failingClaude struct{ err error }
+
+func (f *failingClaude) ID() core.LaneID { return core.LaneClaudeSub }
+func (f *failingClaude) Run(context.Context, *core.Task, core.Target, func(core.Event)) (*core.Result, error) {
+	return nil, f.err
+}
+func (f *failingClaude) Health(context.Context) core.Health { return core.Health{Status: "warn"} }
+
+func TestAnimationRemotionTextFallback(t *testing.T) {
+	validCode := "import React from 'react';\nexport const DURATION_SECONDS = 6;\nexport const Main: React.FC = () => null;"
+	runner := func(ctx context.Context, dir string, env []string, name string, args ...string) (string, string, error) {
+		if name == "npm" {
+			os.MkdirAll(filepath.Join(dir, "node_modules", "remotion"), 0o755)
+			return "", "", nil
+		}
+		if name == "npx" {
+			os.WriteFile(filepath.Join(dir, "out.mp4"), []byte("MP4"), 0o644)
+			return "", "", nil
+		}
+		return "", "", errors.New("unknown cmd")
+	}
+
+	t.Run("claude_takeover_falls_back_to_text_run", func(t *testing.T) {
+		root, out := t.TempDir(), t.TempDir()
+		var gotPrompt string
+		d := New(Options{
+			Jobs:   newStore(),
+			Claude: &failingClaude{err: &core.ErrProvider{Summary: "Claude Code 设置里配了第三方接口，订阅暂停使用"}},
+			TextRun: func(ctx context.Context, prompt string) (string, error) {
+				gotPrompt = prompt
+				return "```tsx\n" + validCode + "\n```", nil
+			},
+			AnimRoot: root,
+			Exec:     runner,
+		})
+		d.remotion.LookPath = func(string) (string, error) { return "/usr/bin/x", nil }
+		res, err := d.Run(context.Background(), &core.Task{ID: "fb1", Kind: core.KindAnimation, Prompt: "渐变标题", Seconds: 6, OutDir: out}, core.Target{Provider: "remotion"}, nil)
+		if err != nil {
+			t.Fatalf("回退文字模型后应成功：%v", err)
+		}
+		if !strings.Contains(gotPrompt, "DURATION_SECONDS") || !strings.Contains(gotPrompt, "渐变标题") {
+			t.Errorf("发给 TextRun 的提示词缺少现有源码或指令：%s", gotPrompt)
+		}
+		written, err := os.ReadFile(filepath.Join(root, "job_fb1", "src", "Main.tsx"))
+		if err != nil || !strings.Contains(string(written), "export const Main") {
+			t.Fatalf("Main.tsx 未写入：%q %v", written, err)
+		}
+		if b, _ := os.ReadFile(res.Path); string(b) != "MP4" {
+			t.Errorf("产物不对：%q", b)
+		}
+	})
+
+	t.Run("nil_claude_with_text_run", func(t *testing.T) {
+		root, out := t.TempDir(), t.TempDir()
+		d := New(Options{
+			Jobs: newStore(),
+			TextRun: func(ctx context.Context, prompt string) (string, error) {
+				return validCode, nil
+			},
+			AnimRoot: root,
+			Exec:     runner,
+		})
+		d.remotion.LookPath = func(string) (string, error) { return "/usr/bin/x", nil }
+		if h := d.Health(context.Background()); h.Status != "ok" || !strings.Contains(h.Detail, "remotion 动画") {
+			t.Fatalf("只有 TextRun 时 Health 应包含 remotion 动画：%+v", h)
+		}
+		if _, err := d.Run(context.Background(), &core.Task{ID: "fb2", Kind: core.KindAnimation, Prompt: "弹跳方块", Seconds: 6, OutDir: out}, core.Target{Provider: "remotion"}, nil); err != nil {
+			t.Fatalf("Claude 为 nil 时 TextRun 应可完成渲染：%v", err)
+		}
+	})
+
+	t.Run("invalid_text_run_reply", func(t *testing.T) {
+		root, out := t.TempDir(), t.TempDir()
+		d := New(Options{
+			Jobs: newStore(),
+			TextRun: func(ctx context.Context, prompt string) (string, error) {
+				return "抱歉，我无法生成", nil
+			},
+			AnimRoot: root,
+			Exec:     runner,
+		})
+		d.remotion.LookPath = func(string) (string, error) { return "/usr/bin/x", nil }
+		_, err := d.Run(context.Background(), &core.Task{ID: "fb3", Kind: core.KindAnimation, Prompt: "x", OutDir: out}, core.Target{Provider: "remotion"}, nil)
+		if err == nil || !strings.Contains(err.Error(), "Main.tsx") {
+			t.Fatalf("无效回复应报错：%v", err)
+		}
+	})
+}

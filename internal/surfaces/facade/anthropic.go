@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/imoling/iml-switchboard/internal/config"
 	"github.com/imoling/iml-switchboard/internal/core"
 )
 
@@ -27,6 +28,41 @@ type anthReq struct {
 	Metadata   struct {
 		UserID string `json:"user_id"`
 	} `json:"metadata"`
+	OutputConfig *struct {
+		Effort string `json:"effort"`
+	} `json:"output_config"`
+	Thinking *struct {
+		Type         string `json:"type"`
+		BudgetTokens int    `json:"budget_tokens"`
+	} `json:"thinking"`
+}
+
+func anthEffort(req anthReq) string {
+	if req.OutputConfig != nil {
+		if e := config.NormalizeEffort(req.OutputConfig.Effort); e != "" {
+			return e
+		}
+	}
+	if req.Thinking == nil {
+		return ""
+	}
+	switch {
+	case strings.EqualFold(req.Thinking.Type, "disabled"):
+		return "none"
+	case strings.EqualFold(req.Thinking.Type, "enabled"):
+		switch {
+		case req.Thinking.BudgetTokens <= 0:
+			return ""
+		case req.Thinking.BudgetTokens <= 4096:
+			return "low"
+		case req.Thinking.BudgetTokens <= 16384:
+			return "medium"
+		default:
+			return "high"
+		}
+	default:
+		return ""
+	}
 }
 
 type anthMessage struct {
@@ -109,7 +145,7 @@ func blocksText(raw json.RawMessage) (string, []string) {
 
 // toTask 把 Anthropic 请求转成内部任务。
 func (s *Server) toTask(req anthReq, r *http.Request) (*core.Task, error) {
-	t := &core.Task{Kind: core.KindText, Source: "facade", Host: hostOf(r), MaxTokens: req.MaxTokens, Stream: req.Stream, SessionID: req.Metadata.UserID}
+	t := &core.Task{Kind: core.KindText, Source: "facade", Host: hostOf(r), MaxTokens: req.MaxTokens, Stream: req.Stream, SessionID: req.Metadata.UserID, Effort: anthEffort(req)}
 	t.System, _ = blocksText(req.System)
 	// 工具：Anthropic 的 input_schema 就是 OpenAI 的 parameters
 	var tools []map[string]any

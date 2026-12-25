@@ -99,6 +99,13 @@ func (d *CodexDriver) switchboardRegistered() bool {
 	return strings.Contains(s, "[mcp_servers."+SwitchboardMCPName+"]") || strings.Contains(s, `[mcp_servers."`+SwitchboardMCPName+`"]`)
 }
 
+func codexEffort(effort string) string {
+	if effort == "max" {
+		return "xhigh"
+	}
+	return effort
+}
+
 // BuildArgs 生成 codex 的命令行参数与 stdin 内容（导出以便测试断言）。
 func (d *CodexDriver) BuildArgs(task *core.Task, target core.Target) (args []string, stdin string) {
 	args = []string{"exec"}
@@ -125,8 +132,8 @@ func (d *CodexDriver) BuildArgs(task *core.Task, target core.Target) (args []str
 	if d.Ephemeral {
 		args = append(args, "--ephemeral")
 	}
-	if target.Effort != "" && !isImageTask(task, target) {
-		args = append(args, "-c", `model_reasoning_effort="`+target.Effort+`"`)
+	if e := codexEffort(target.Effort); e != "" && !isImageTask(task, target) {
+		args = append(args, "-c", `model_reasoning_effort="`+e+`"`)
 	}
 	// 用户把 Switchboard 接进了 Codex 时，这次子进程里关掉它，免得绕回来调用自己。
 	// 没注册时不能加：覆盖一个不存在的服务器，Codex 会报配置加载失败

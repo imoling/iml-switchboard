@@ -3,7 +3,7 @@
 export type Tier = 'low' | 'mid' | 'high' | 'top';
 export type Lane = 'claude_sub' | 'codex_sub' | 'agy_sub' | 'api' | 'media';
 export type Kind = 'text' | 'image' | 'video' | 'animation';
-export type Effort = '' | 'low' | 'medium' | 'high';
+export type Effort = '' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type Mode = 'save' | 'balanced' | 'quality';
 export type ThemeId = 'standard' | 'dianjiang' | 'academy' | 'harem' | 'seaking';
 export type MediaTier = 'cheap' | 'default' | 'best' | 'free';
@@ -84,7 +84,7 @@ export interface Overview {
   top_tasks: { task_type: string; name?: string; lane: 'sub' | 'api' | 'media'; metric: string }[];
 }
 
-export interface TaskRule { task_type: string; name?: string; kind?: string; media_tier?: MediaTier; how: string; tier: Tier; lanes: ('sub' | 'api')[]; count_7d: number; suggest?: Tier; builtin?: boolean }
+export interface TaskRule { task_type: string; name?: string; kind?: string; media_tier?: MediaTier; how: string; tier: Tier; lanes: ('sub' | 'api')[]; count_7d: number; suggest?: Tier; builtin?: boolean; disabled?: boolean }
 export interface ExplicitRule { id: string; triggers: string[]; effect: string; tier?: Tier; builtin: boolean; enabled: boolean }
 export interface ContextRule { id: string; title: string; off_effect: string; enabled: boolean }
 /** 档位候选表里的一条；on 是现在生效的，note 是跳过原因（未接入、冷却中） */

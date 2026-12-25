@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/imoling/iml-switchboard/internal/config"
 	"github.com/imoling/iml-switchboard/internal/core"
 )
 
@@ -27,6 +28,9 @@ type respReq struct {
 	MaxOutputTokens int             `json:"max_output_tokens"`
 	PromptCacheKey  string          `json:"prompt_cache_key"`
 	User            string          `json:"user"`
+	Reasoning       *struct {
+		Effort string `json:"effort"`
+	} `json:"reasoning"`
 }
 
 type respTool struct {
@@ -112,6 +116,9 @@ func partsText(raw json.RawMessage) (string, []string) {
 
 func (s *Server) respToTask(req respReq, r *http.Request) (*core.Task, error) {
 	t := &core.Task{Kind: core.KindText, Source: "facade", Host: hostOf(r), MaxTokens: req.MaxOutputTokens, Stream: req.Stream, SessionID: req.PromptCacheKey}
+	if req.Reasoning != nil {
+		t.Effort = config.NormalizeEffort(req.Reasoning.Effort)
+	}
 	if t.SessionID == "" {
 		t.SessionID = req.User
 	}

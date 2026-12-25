@@ -372,7 +372,7 @@ func TestCodexImageNeedsSignIn(t *testing.T) {
 	}
 }
 
-// 思考强度跟着模型服务走：账号设了就带上，没设不带
+// 思考强度：应用端显式指定优先，未指定时回退到模型服务设置
 func TestEffortFollowsService(t *testing.T) {
 	r, _, api := newTestRouter(t)
 	if _, _, err := r.Run(context.Background(), &Task{Prompt: "把这段话翻译成英文：你好", Source: "cli"}, nil); err != nil {
@@ -387,5 +387,43 @@ func TestEffortFollowsService(t *testing.T) {
 	}
 	if api.effort != "low" {
 		t.Fatalf("账号设了轻度，调用应带 low：%q", api.effort)
+	}
+	if _, _, err := r.Run(context.Background(), &Task{Prompt: "把这段话翻译成英文：早安", Source: "facade", Effort: "high"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if api.effort != "high" {
+		t.Fatalf("应用端指定了 high，应覆盖账号的 low：%q", api.effort)
+	}
+}
+
+func TestDisabledVideoRowOnlyStopsAutoRouting(t *testing.T) {
+	r, _, _ := newTestRouter(t)
+	r.Register(&fakeDriver{id: LaneMedia})
+	_ = r.Config().Update(func(c *config.Config) error {
+		c.API = append(c.API, config.APIAccount{ID: "ark-1", Provider: "ark", Enabled: true, Currency: "CNY", AllowPaid: true})
+		for i := range c.Routing.TaskTable {
+			if c.Routing.TaskTable[i].Type == "video" {
+				c.Routing.TaskTable[i].Disabled = true
+			}
+		}
+		return nil
+	})
+
+	d := r.Decide(&Task{Prompt: "做一个 5 秒的产品介绍视频", Source: "facade"})
+	if d.Kind == KindVideo {
+		t.Fatalf("关闭 video 行后，自然语言请求不应自动转到 video：%+v", d)
+	}
+
+	dJudged := r.Decide(&Task{Prompt: "帮我弄一个海边日落", Source: "facade", Judged: "video"})
+	if dJudged.Kind == KindVideo {
+		t.Fatalf("关闭 video 行后，低档模型判档也不应转到 video：%+v", dJudged)
+	}
+	if !strings.Contains(strings.Join(dJudged.Reason, " "), "已关闭") {
+		t.Fatalf("Reason 应记录已关闭自动路由：%v", dJudged.Reason)
+	}
+
+	dExplicit := r.Decide(&Task{Prompt: "做一个 5 秒的海浪视频", Kind: KindVideo, Source: "mcp"})
+	if dExplicit.Kind != KindVideo {
+		t.Fatalf("关闭 video 行后，MCP 显式调用仍应走 KindVideo：%+v", dExplicit)
 	}
 }

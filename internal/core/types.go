@@ -81,6 +81,7 @@ type Task struct {
 	Source     string          `json:"source"` // mcp facade cli quick redo
 	Host       string          `json:"host,omitempty"`
 	HostModel  string          `json:"host_model,omitempty"` // 应用原样送来的型号名（门面请求的 model），算应用原价用
+	Effort     string          `json:"effort,omitempty"`     // 应用端显式传入的推理强度，优先于模型服务静态设置
 	Smart      bool            `json:"smart,omitempty"`      // 应用选了「智能分派」（router-smart）
 	EstTokens  int             `json:"est_tokens"`
 	// 媒体参数
@@ -141,7 +142,7 @@ type Target struct {
 	Tier       Tier    `json:"tier,omitempty"`    // 提档或降档补进来的候选标上自己那一档；空表示就是决策的那一档
 	Why        string  `json:"-"`                 // 换了档时记进理由的话；空用「X都用不了，改用Y」
 	NoService  bool    `json:"-"`                 // 没有能用的模型服务（没装、没登录、没添加账号）；候选表里不列出来
-	Effort     string  `json:"-"`                 // 思考强度 low medium high，发请求前按模型服务的设置填；空表示跟着服务自己的默认
+	Effort     string  `json:"-"`                 // 思考强度 none low medium high xhigh max；空表示跟着服务自己的默认
 }
 
 // Decision 是路由结果。

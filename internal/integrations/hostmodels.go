@@ -32,7 +32,7 @@ type HostModelList struct {
 }
 
 // modelListHosts 是有型号表的宿主。router-sub 只给走对话接口的宿主：Codex 走 Responses 接口，而且它自己就是订阅
-var modelListHosts = map[string]bool{"codex": true, "workbuddy": true, "pi": true, "deepseek_harness": true, "openclaw": true}
+var modelListHosts = map[string]bool{"codex": true, "workbuddy": true, "pi": true, "deepseek_harness": true, "openclaw": true, "hermes": true}
 
 const subModelName = "Switchboard 订阅优先"
 
@@ -222,6 +222,10 @@ func (m *Manager) rewriteHostModels(id string) error {
 	case "openclaw":
 		if m.openclawHas() {
 			return m.connectOpenClaw()
+		}
+	case "hermes":
+		if m.hermesHas() {
+			return m.connectHermes()
 		}
 	}
 	return nil

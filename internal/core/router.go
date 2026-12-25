@@ -194,11 +194,20 @@ func (r *Router) Decide(t *Task) *Decision {
 			case "image", "video":
 				// 带工具的智能体回合也认：接管后宿主的模型拿不到画师，只会自己写 SVG
 				if IsMediaAsk(ask) && t.FreshTurn() && !IsQuoted(t.Prompt) {
-					tt, matched = config.TaskType{Type: t.Judged, Kind: t.Judged}, true
-					for _, row := range cfg.Routing.TaskTable {
-						if row.Type == t.Judged {
-							tt = row
+					var row config.TaskType
+					found := false
+					for _, r := range cfg.Routing.TaskTable {
+						if r.Type == t.Judged {
+							row, found = r, true
 						}
+					}
+					if found && row.Disabled {
+						d.Reason = append(d.Reason, "已关闭"+kindLabel(Kind(t.Judged))+"自动路由")
+						break
+					}
+					tt, matched = config.TaskType{Type: t.Judged, Kind: t.Judged}, true
+					if found {
+						tt = row
 					}
 					d.Reason = append(d.Reason, "规则拿不准，低档模型判为"+kindLabel(Kind(t.Judged)))
 				}
@@ -1151,7 +1160,7 @@ func (r *Router) Execute(ctx context.Context, t *Task, d *Decision, emit func(Ev
 			}
 		}
 		tgt := *c
-		tgt.Effort = effortFor(cfg, tgt)
+		tgt.Effort = effortFor(cfg, t, tgt)
 		res, err := drv.Run(ctx, t, tgt, attemptEmit)
 		if err == nil {
 			r.finish(call, t, *c, res, start, fallbackFrom)
@@ -1554,8 +1563,11 @@ func TierByName(model string) Tier {
 	return ""
 }
 
-// effortFor 取这个候选所在模型服务设的思考强度；判档、判官这类内部小调用不走这里，照旧用服务默认。
-func effortFor(cfg *config.Config, c Target) string {
+// effortFor 优先用应用端显式传入的推理强度，否则回退到模型服务的静态设置；判档、判官这类内部小调用不走这里。
+func effortFor(cfg *config.Config, task *Task, c Target) string {
+	if task != nil && task.Effort != "" {
+		return task.Effort
+	}
 	switch c.Lane {
 	case LaneAPI:
 		for _, a := range cfg.API {

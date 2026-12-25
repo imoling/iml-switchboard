@@ -86,6 +86,9 @@ func MatchTaskType(table []config.TaskType, prompt string, sig Signals) (config.
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Order < rows[j].Order })
 	lower := strings.ToLower(prompt)
 	for _, t := range rows {
+		if t.Disabled {
+			continue
+		}
 		if matches(t.Match, lower, sig) {
 			return t, true
 		}

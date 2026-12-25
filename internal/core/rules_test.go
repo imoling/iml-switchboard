@@ -68,3 +68,48 @@ func TestParseSeconds(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaExcludeModelingAndScriptTools(t *testing.T) {
+	table := config.Default().Routing.TaskTable
+	notVideo := []string{
+		"接下来我希望你使用 Blender 建模生成一个视频",
+		"用 ffmpeg 把图片做成视频",
+		"写个 python 脚本生成视频",
+		"用 three.js 做一个 5 秒的展示视频",
+		"用 Remotion 做一个 10 秒产品介绍视频",
+		"用 Manim 做一个数学公式推导视频",
+	}
+	for _, prompt := range notVideo {
+		sig := Extract(prompt, 0, EstimateTokens(prompt))
+		got, ok := MatchTaskType(table, prompt, sig)
+		if ok && got.Kind == "video" {
+			t.Errorf("%q 不应命中 video（实际命中 %q）", prompt, got.Type)
+		}
+	}
+	stillVideo := []string{
+		"做一个 5 秒的产品介绍视频",
+		"生成一段夕阳海浪的视频",
+	}
+	for _, prompt := range stillVideo {
+		sig := Extract(prompt, 0, EstimateTokens(prompt))
+		got, ok := MatchTaskType(table, prompt, sig)
+		if !ok || got.Type != "video" || got.Kind != "video" {
+			t.Errorf("%q 应命中 video（实际命中 %v %q/%q）", prompt, ok, got.Type, got.Kind)
+		}
+	}
+}
+
+func TestMatchTaskTypeSkipsDisabled(t *testing.T) {
+	table := config.Default().Routing.TaskTable
+	for i := range table {
+		if table[i].Type == "video" {
+			table[i].Disabled = true
+		}
+	}
+	prompt := "做一个 5 秒的产品介绍视频"
+	sig := Extract(prompt, 0, EstimateTokens(prompt))
+	got, ok := MatchTaskType(table, prompt, sig)
+	if ok && got.Type == "video" {
+		t.Fatalf("已关闭的 video 行不应被 MatchTaskType 命中：%+v", got)
+	}
+}

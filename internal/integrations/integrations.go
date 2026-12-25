@@ -62,10 +62,12 @@ func New(cfg *config.Store, exe, facadeURL string, facadeKey func() string) *Man
 	return &Manager{cfg: cfg, exe: exe, facade: facadeURL, home: home, facadeKey: facadeKey, codexBundled: codexBundledCatalog, codexCheck: codexCheckCatalog, codexStamp: codexVersionStamp}
 }
 
-func (m *Manager) claudeDir() string         { return filepath.Join(m.home, ".claude") }
-func (m *Manager) antigravityDir() string    { return filepath.Join(m.home, ".gemini", "antigravity") }
-func (m *Manager) antigravityMcpCfg() string { return filepath.Join(m.home, ".gemini", "config", "mcp_config.json") }
-func (m *Manager) hermesCfg() string         { return filepath.Join(m.home, ".hermes", "config.yaml") }
+func (m *Manager) claudeDir() string      { return filepath.Join(m.home, ".claude") }
+func (m *Manager) antigravityDir() string { return filepath.Join(m.home, ".gemini", "antigravity") }
+func (m *Manager) antigravityMcpCfg() string {
+	return filepath.Join(m.home, ".gemini", "config", "mcp_config.json")
+}
+func (m *Manager) hermesCfg() string       { return filepath.Join(m.home, ".hermes", "config.yaml") }
 func (m *Manager) workbuddyModels() string { return filepath.Join(m.home, ".workbuddy", "models.json") }
 func (m *Manager) piModels() string        { return filepath.Join(m.home, ".pi", "agent", "models.json") }
 func (m *Manager) doubaoWorkApp() string   { return "/Applications/DoubaoWork.app" }
@@ -192,12 +194,12 @@ func (m *Manager) view(id string) map[string]any {
 			v["status"] = "connected"
 		}
 	case "hermes":
-		if _, err := os.Stat(m.hermesCfg()); err != nil {
+		if len(m.hermesCfgs()) == 0 {
 			v["available"] = false
 			v["detail"] = "本机没有找到 Hermes 的配置"
 		}
 		v["options"] = map[string]bool{"takeover": m.hermesTakenOver()}
-		if _, err := os.Stat(m.hermesCfg()); err == nil && m.hermesHasKeys() {
+		if m.hermesHas() {
 			v["status"] = "connected"
 		}
 		v["snippet"] = m.hermesSnippet()
@@ -587,101 +589,6 @@ func (m *Manager) setOpusplan(on bool) error {
 	return os.WriteFile(m.settingsPath(), append(out, '\n'), 0o644)
 }
 
-// ---------- Hermes ----------
-
-func (m *Manager) hermesSnippet() string {
-	return fmt.Sprintf(`# 加到 ~/.hermes/config.yaml
-mcp_servers:
-  %s:
-    command: %s
-    args: ["mcp"]
-    env:
-      IMLS_HOST: hermes
-image_gen:
-  provider: openai
-  openai:
-    base_url: %s/v1
-    api_key: %s
-`, mcpName, m.exe, m.facade, m.facadeKey())
-}
-
-func (m *Manager) hermesHasKeys() bool {
-	b, err := os.ReadFile(m.hermesCfg())
-	return err == nil && bytes.Contains(b, []byte(mcpName))
-}
-
-// connectHermes 用 yaml.Node 改配置，保留原文件的注释。
-func (m *Manager) connectHermes() error {
-	path := m.hermesCfg()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return errors.New("本机没有找到 Hermes 的配置")
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return errors.New("Hermes 配置无法解析：" + err.Error())
-	}
-	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
-		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
-	}
-	root := doc.Content[0]
-	if root.Kind != yaml.MappingNode {
-		return errors.New("Hermes 配置顶层不是键值表")
-	}
-	mcp := ensureMap(root, "mcp_servers")
-	entry := ensureMap(mcp, mcpName)
-	setScalar(entry, "command", m.exe)
-	setSeq(entry, "args", []string{"mcp"})
-	env := ensureMap(entry, "env")
-	setScalar(env, "IMLS_HOST", "hermes")
-	ig := ensureMap(root, "image_gen")
-	setScalar(ig, "provider", "openai")
-	oa := ensureMap(ig, "openai")
-	setScalar(oa, "base_url", m.facade+"/v1")
-	setScalar(oa, "api_key", m.facadeKey())
-	_ = os.WriteFile(path+".bak-imls-"+time.Now().Format("20060102-150405"), b, 0o600)
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
-		return err
-	}
-	return os.WriteFile(path, buf.Bytes(), 0o600)
-}
-
-func (m *Manager) disconnectHermes() error {
-	path := m.hermesCfg()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var doc yaml.Node
-	if yaml.Unmarshal(b, &doc) != nil || len(doc.Content) == 0 {
-		return nil
-	}
-	root := doc.Content[0]
-	if mcp := findMap(root, "mcp_servers"); mcp != nil {
-		deleteKey(mcp, mcpName)
-		if len(mcp.Content) == 0 {
-			deleteKey(root, "mcp_servers")
-		}
-	}
-	if ig := findMap(root, "image_gen"); ig != nil {
-		if oa := findMap(ig, "openai"); oa != nil {
-			if v := findScalar(oa, "base_url"); strings.HasPrefix(v, m.facade) {
-				deleteKey(root, "image_gen")
-			}
-		}
-	}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
-		return err
-	}
-	return os.WriteFile(path, buf.Bytes(), 0o600)
-}
-
 func findMap(parent *yaml.Node, key string) *yaml.Node {
 	for i := 0; i+1 < len(parent.Content); i += 2 {
 		if parent.Content[i].Value == key && parent.Content[i+1].Kind == yaml.MappingNode {
@@ -878,7 +785,7 @@ func (m *Manager) wbEntries() []wbModel {
 		if h.Group != "Switchboard" {
 			name = "Switchboard · " + h.Name
 		}
-		out = append(out, wbModel{ID: h.ID, Name: name, Vendor: "Switchboard", URL: m.facade + "/v1/chat/completions", APIKey: m.facadeKey(), SupportsToolCall: h.Tools, SupportsImages: h.Vision})
+		out = append(out, wbModel{ID: h.ID, Name: name, Vendor: "Switchboard", URL: m.facade + "/v1/chat/completions", APIKey: m.facadeKey(), SupportsToolCall: h.Tools, SupportsImages: h.Vision, SupportsReasoning: true})
 	}
 	return out
 }
@@ -1220,7 +1127,7 @@ func inputKinds(h HostModel) []string {
 func (m *Manager) piProvider() piProvider {
 	p := piProvider{BaseURL: m.facade + "/v1", API: "openai-completions", APIKey: m.hostKey("pi")}
 	for _, h := range m.selectedHostModels("pi") {
-		p.Models = append(p.Models, piModel{ID: h.ID, Name: h.Name, Input: inputKinds(h), ContextWindow: contextOr(h.Context, 200000), MaxTokens: 32000})
+		p.Models = append(p.Models, piModel{ID: h.ID, Name: h.Name, Reasoning: true, Input: inputKinds(h), ContextWindow: contextOr(h.Context, 200000), MaxTokens: 32000})
 	}
 	return p
 }
@@ -1424,7 +1331,7 @@ func (m *Manager) setEnvLine(path, key, val string) error {
 func (m *Manager) openclawProvider() map[string]any {
 	models := []map[string]any{}
 	for _, h := range m.selectedHostModels("openclaw") {
-		models = append(models, map[string]any{"id": h.ID, "name": h.Name, "reasoning": false, "input": inputKinds(h), "contextWindow": contextOr(h.Context, 200000), "maxTokens": 32000})
+		models = append(models, map[string]any{"id": h.ID, "name": h.Name, "reasoning": true, "input": inputKinds(h), "contextWindow": contextOr(h.Context, 200000), "maxTokens": 32000})
 	}
 	return map[string]any{
 		"baseUrl": m.facade + "/v1",
